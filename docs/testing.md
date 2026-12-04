@@ -64,6 +64,8 @@ On macOS, `python3 scripts/check-doc-examples.py` compiles the Swift snippets in
 
 ## Regression fixtures
 
+Realtime wire fixtures cover flat outbound payloads, beta session notifications (including unknown voices and unlimited token caps), and snake-case response fields. Their one-shot transports send a recognized fallback event so a dropped notification fails promptly instead of leaving a test waiting indefinitely.
+
 | Area | Location |
 | --- | --- |
 | Provider requests, responses, and schemas | `Tests/TachikomaTests/Providers/ProviderEndToEndTests.swift` |
