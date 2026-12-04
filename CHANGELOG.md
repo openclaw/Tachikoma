@@ -4,6 +4,9 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Preserve Realtime client payloads and session controls, decode beta session notifications, and retain response usage, status details, and function-call identifiers. Thanks @SebTardif (#125, #126, #127).
+- Refresh EventSource, ASN.1, Collections, Configuration, Crypto, and NIO dependencies while retaining the Swift 6.2 source minimum.
+
 - Reject malformed or excessively nested built-in calculator expressions without crashing, support arithmetic on Linux, and deliver realtime function-call and response events correctly. Thanks @SebTardif (#121).
 - Update Swift Crypto to 5.1.2 for X25519 and Scrypt security fixes and Swift Log to 1.17.2 for metadata-provider replacement correctness.
 

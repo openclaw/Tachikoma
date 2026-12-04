@@ -284,20 +284,65 @@ public final class RealtimeSession {
     }
 
     private func sendEvent(_ event: RealtimeClientEvent) async throws {
-        // Create event wrapper with type and event_id
-        let wrapper = EventWrapper(
-            type: event.type,
-            eventId: event.eventId,
-            event: event,
-        )
-
-        // Encode to JSON
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let data = try encoder.encode(wrapper)
-
-        // Send via transport
+        let data = try self.encodedFrame(for: event)
         try await self.transport.send(data)
+    }
+
+    /// Encode the associated payload, not the Swift enum case name.
+    /// The payload's own JSON keys are copied unchanged, including tool schemas.
+    private func encodedFrame(for event: RealtimeClientEvent) throws -> Data {
+        let type = event.type
+        let eventId = event.eventId
+        switch event {
+        case let .sessionUpdate(value):
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: value)
+        case let .inputAudioBufferAppend(value):
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: value)
+        case .inputAudioBufferCommit, .inputAudioBufferClear, .responseCancel:
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: EmptyClientPayload())
+        case let .conversationItemCreate(value):
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: value)
+        case let .conversationItemTruncate(value):
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: value)
+        case let .conversationItemDelete(value):
+            return try Self.mergedFrame(type: type, eventId: eventId, payload: value)
+        case let .responseCreate(value):
+            return try Self.mergedFrame(
+                type: type,
+                eventId: eventId,
+                payload: ResponseCreateEnvelope(response: value),
+            )
+        }
+    }
+
+    private static func mergedFrame(type: String, eventId: String?, payload: some Encodable) throws -> Data {
+        let encodedPayload = try JSONEncoder().encode(payload)
+        guard
+            let payloadText = String(bytes: encodedPayload, encoding: .utf8),
+            payloadText.first == "{",
+            payloadText.last == "}" else
+        {
+            throw TachikomaError.invalidConfiguration("Realtime client payload was not a JSON object")
+        }
+        var text = try "{\"type\":\(self.jsonLiteral(type))"
+        if let eventId {
+            try text += ",\"event_id\":\(self.jsonLiteral(eventId))"
+        }
+        let inner = payloadText.dropFirst().dropLast()
+        if !inner.isEmpty {
+            text += ","
+            text += inner
+        }
+        text += "}"
+        return Data(text.utf8)
+    }
+
+    private static func jsonLiteral(_ value: String) throws -> String {
+        let data = try JSONEncoder().encode(value)
+        guard let text = String(bytes: data, encoding: .utf8) else {
+            throw TachikomaError.invalidConfiguration("Realtime client string was not UTF-8")
+        }
+        return text
     }
 
     private func startReceiving() {
@@ -318,7 +363,6 @@ public final class RealtimeSession {
         do {
             // Parse the event
             let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
 
             // First decode just the type
             let typeWrapper = try decoder.decode(EventTypeWrapper.self, from: data)
@@ -352,9 +396,7 @@ public final class RealtimeSession {
 
     private func decodeServerEvent(type: String, data: Data) throws -> RealtimeServerEvent {
         let decoder = JSONDecoder()
-        // convertFromSnakeCase rewrites response_id to responseId before
-        // CodingKeys are matched. Wrapper keys use those camelCase names.
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        // Payloads and wrappers share their explicit API wire keys.
 
         switch type {
         case "error":
@@ -363,11 +405,11 @@ public final class RealtimeSession {
 
         case "session.created":
             let event = try decoder.decode(SessionEventWrapper.self, from: data)
-            return .sessionCreated(SessionCreatedEvent(session: RealtimeSessionConfig(from: event.session)))
+            return .sessionCreated(SessionCreatedEvent(session: event.session))
 
         case "session.updated":
             let event = try decoder.decode(SessionEventWrapper.self, from: data)
-            return .sessionUpdated(SessionUpdatedEvent(session: RealtimeSessionConfig(from: event.session)))
+            return .sessionUpdated(SessionUpdatedEvent(session: event.session))
 
         case "conversation.created":
             return .conversationCreated
@@ -432,80 +474,12 @@ public final class RealtimeSession {
     }
 }
 
-// MARK: - Helper Types for JSON Decoding
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private struct EmptyClientPayload: Encodable {}
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-private struct EventWrapper<T: Encodable>: Encodable {
-    let type: String
-    let eventId: String?
-    let event: T
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: DynamicCodingKey.self)
-
-        try container.encode(self.type, forKey: DynamicCodingKey(stringValue: "type")!)
-        if let eventId {
-            try container.encode(eventId, forKey: DynamicCodingKey(stringValue: "event_id")!)
-        }
-
-        // Encode the event's properties directly into the container
-        let eventData = try JSONEncoder().encode(self.event)
-        if let eventDict = try JSONSerialization.jsonObject(with: eventData) as? [String: Any] {
-            for (key, value) in eventDict {
-                if let codingKey = DynamicCodingKey(stringValue: key) {
-                    try self.encodeAny(value, forKey: codingKey, container: &container)
-                }
-            }
-        }
-    }
-
-    private func encodeAny(
-        _ value: Any,
-        forKey key: DynamicCodingKey,
-        container: inout KeyedEncodingContainer<DynamicCodingKey>,
-    ) throws {
-        switch value {
-        case let string as String:
-            try container.encode(string, forKey: key)
-        case let int as Int:
-            try container.encode(int, forKey: key)
-        case let double as Double:
-            try container.encode(double, forKey: key)
-        case let bool as Bool:
-            try container.encode(bool, forKey: key)
-        case let dict as [String: Any]:
-            var nestedContainer = container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: key)
-            for (nestedKey, nestedValue) in dict {
-                if let nestedCodingKey = DynamicCodingKey(stringValue: nestedKey) {
-                    try self.encodeAny(nestedValue, forKey: nestedCodingKey, container: &nestedContainer)
-                }
-            }
-        case let array as [Any]:
-            var nestedContainer = container.nestedUnkeyedContainer(forKey: key)
-            for item in array {
-                try self.encodeAnyArray(item, container: &nestedContainer)
-            }
-        default:
-            // Skip unsupported types
-            break
-        }
-    }
-
-    private func encodeAnyArray(_ value: Any, container: inout UnkeyedEncodingContainer) throws {
-        switch value {
-        case let string as String:
-            try container.encode(string)
-        case let int as Int:
-            try container.encode(int)
-        case let double as Double:
-            try container.encode(double)
-        case let bool as Bool:
-            try container.encode(bool)
-        default:
-            // Skip unsupported types
-            break
-        }
-    }
+private struct ResponseCreateEnvelope: Encodable {
+    let response: ResponseCreateEvent
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
@@ -520,7 +494,7 @@ private struct ErrorEventWrapper: Decodable {
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 private struct SessionEventWrapper: Decodable {
-    let session: SessionConfiguration
+    let session: RealtimeSessionConfig
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
@@ -555,10 +529,10 @@ private struct ResponseTextDeltaEventWrapper: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case responseId
-        case itemId
-        case outputIndex
-        case contentIndex
+        case responseId = "response_id"
+        case itemId = "item_id"
+        case outputIndex = "output_index"
+        case contentIndex = "content_index"
         case delta
     }
 }
@@ -585,10 +559,10 @@ private struct ResponseTextDoneEventWrapper: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case responseId
-        case itemId
-        case outputIndex
-        case contentIndex
+        case responseId = "response_id"
+        case itemId = "item_id"
+        case outputIndex = "output_index"
+        case contentIndex = "content_index"
         case text
     }
 }
@@ -615,10 +589,10 @@ private struct ResponseAudioDeltaEventWrapper: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case responseId
-        case itemId
-        case outputIndex
-        case contentIndex
+        case responseId = "response_id"
+        case itemId = "item_id"
+        case outputIndex = "output_index"
+        case contentIndex = "content_index"
         case delta
     }
 }
@@ -643,10 +617,10 @@ private struct ResponseAudioDoneEventWrapper: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case responseId
-        case itemId
-        case outputIndex
-        case contentIndex
+        case responseId = "response_id"
+        case itemId = "item_id"
+        case outputIndex = "output_index"
+        case contentIndex = "content_index"
     }
 }
 
@@ -674,10 +648,10 @@ private struct ResponseFunctionCallArgumentsDoneEventWrapper: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case responseId
-        case itemId
-        case outputIndex
-        case callId
+        case responseId = "response_id"
+        case itemId = "item_id"
+        case outputIndex = "output_index"
+        case callId = "call_id"
         case name
         case arguments
     }
