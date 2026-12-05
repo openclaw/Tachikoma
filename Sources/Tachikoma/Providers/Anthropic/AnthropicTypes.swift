@@ -553,11 +553,12 @@ struct AnthropicStreamEvent: Codable {
     let contentBlock: AnthropicStreamContentBlock?
     let delta: AnthropicStreamDelta?
     let usage: AnthropicUsage?
+    let error: AnthropicErrorResponse.Error?
 
     enum CodingKeys: String, CodingKey {
         case type, message, index
         case contentBlock = "content_block"
-        case delta, usage
+        case delta, usage, error
     }
 }
 
