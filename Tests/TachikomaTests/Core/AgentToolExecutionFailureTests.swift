@@ -141,6 +141,10 @@ private final class StepProvider: ModelProvider, @unchecked Sendable {
     }
 
     func generateText(request: ProviderRequest) async throws -> ProviderResponse {
+        self.record(request)
+    }
+
+    private func record(_ request: ProviderRequest) -> ProviderResponse {
         self.lock.lock()
         defer { self.lock.unlock() }
         self.recordedRequests.append(request)
