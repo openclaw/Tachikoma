@@ -93,4 +93,64 @@ struct AnthropicMessageEncodingTests {
         let content = try #require(json["content"] as? [[String: Any]])
         #expect(content.first?["is_error"] == nil)
     }
+
+    @Test
+    func `groups adjacent Anthropic tool results into one user turn`() throws {
+        let weather = AgentToolResult.success(
+            toolCallId: "call-weather",
+            result: AnyAgentToolValue(string: "sunny"),
+        )
+        let temperature = AgentToolResult.success(
+            toolCallId: "call-temp",
+            result: AnyAgentToolValue(string: "72"),
+        )
+        let messages = [
+            ModelMessage.user("hi"),
+            ModelMessage(
+                role: .assistant,
+                content: [
+                    .toolCall(AgentToolCall(id: "call-weather", name: "weather", arguments: [:])),
+                    .toolCall(AgentToolCall(id: "call-temp", name: "temp", arguments: [:])),
+                ],
+            ),
+            ModelMessage(role: .tool, content: [.toolResult(weather)]),
+            ModelMessage(
+                role: .tool,
+                content: [
+                    .toolResult(temperature),
+                    .text("after temp"),
+                ],
+            ),
+        ]
+
+        let converted = try AnthropicMessageConversion.convertMessagesToAnthropic(
+            messages,
+            thinkingEnabled: false,
+        ).1
+
+        #expect(converted.map(\.role) == ["user", "assistant", "user"])
+        let opening = try #require(converted.first)
+        guard case let .text(openingText) = try #require(opening.content.first) else {
+            Issue.record("Expected the opening user text to stay its own turn")
+            return
+        }
+        #expect(openingText.text == "hi")
+        #expect(opening.content.count == 1)
+
+        let toolTurn = try #require(converted.last)
+        let ids = toolTurn.content.compactMap { content -> String? in
+            if case let .toolResult(result) = content {
+                return result.toolUseId
+            }
+            return nil
+        }
+        let notes = toolTurn.content.compactMap { content -> String? in
+            if case let .text(text) = content {
+                return text.text
+            }
+            return nil
+        }
+        #expect(ids == ["call-weather", "call-temp"])
+        #expect(notes == ["after temp"])
+    }
 }

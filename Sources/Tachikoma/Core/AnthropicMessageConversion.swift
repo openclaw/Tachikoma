@@ -18,6 +18,24 @@ struct AnthropicReasoningReplayTarget {
 }
 
 enum AnthropicMessageConversion {
+    private static func isToolResultTurn(_ message: AnthropicMessage) -> Bool {
+        guard message.role == "user", !message.content.isEmpty else {
+            return false
+        }
+        var sawToolResult = false
+        for block in message.content {
+            switch block {
+            case .toolResult:
+                sawToolResult = true
+            case .text:
+                break
+            case .thinking, .redactedThinking, .image, .toolUse:
+                return false
+            }
+        }
+        return sawToolResult
+    }
+
     static func convertMessagesToAnthropic(
         _ messages: [ModelMessage],
         thinkingEnabled: Bool,
@@ -174,9 +192,19 @@ enum AnthropicMessageConversion {
                     }
                 }
 
-                // Tool results are sent as user messages in Anthropic's format
+                // Consecutive tool results must share one user turn. The Messages
+                // API rejects two user roles in a row. A normal user message has
+                // no tool_result block, so it stays its own turn.
                 if !content.isEmpty {
-                    anthropicMessages.append(AnthropicMessage(role: "user", content: content))
+                    if
+                        let lastIndex = anthropicMessages.indices.last,
+                        Self.isToolResultTurn(anthropicMessages[lastIndex])
+                    {
+                        let merged = anthropicMessages[lastIndex].content + content
+                        anthropicMessages[lastIndex] = AnthropicMessage(role: "user", content: merged)
+                    } else {
+                        anthropicMessages.append(AnthropicMessage(role: "user", content: content))
+                    }
                 }
             }
         }
