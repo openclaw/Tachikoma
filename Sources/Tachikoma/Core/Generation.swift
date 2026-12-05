@@ -38,6 +38,7 @@ public func generateText(
     var finalResponseStartIndex = messages.count
 
     for stepIndex in 0..<maxSteps {
+        try Task.checkCancellation()
         let request = ProviderRequest(
             messages: currentMessages.sanitizedForProvider(
                 model,
@@ -158,8 +159,8 @@ public func generateText(
             // Execute tools
             var toolResults: [AgentToolResult] = []
             for toolCall in responseToolCalls {
+                let toolResult: AgentToolResult
                 if let tool = tools?.first(where: { $0.name == toolCall.name }) {
-                    let toolResult: AgentToolResult
                     do {
                         // Debug: Log tool call details in verbose mode
                         if
@@ -193,18 +194,25 @@ public func generateText(
                             toolCallId: toolCall.id,
                             failure: failure,
                         )
+                    } catch let error as CancellationError {
+                        throw error
                     } catch {
                         toolResult = AgentToolResult.error(
                             toolCallId: toolCall.id,
                             error: error.localizedDescription,
                         )
                     }
-                    toolResults.append(toolResult)
-                    currentMessages.append(ModelMessage(
-                        role: .tool,
-                        content: [.toolResult(toolResult)],
-                    ))
+                } else {
+                    toolResult = AgentToolResult.error(
+                        toolCallId: toolCall.id,
+                        error: "Unknown tool: \(toolCall.name)",
+                    )
                 }
+                toolResults.append(toolResult)
+                currentMessages.append(ModelMessage(
+                    role: .tool,
+                    content: [.toolResult(toolResult)],
+                ))
             }
 
             // Update step with tool results
