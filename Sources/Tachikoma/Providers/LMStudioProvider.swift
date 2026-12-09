@@ -167,32 +167,50 @@ public actor LMStudioProvider: ModelProvider {
                     continuation
                         .finish(throwing: TachikomaError.unsupportedOperation("Streaming not supported on Linux"))
                     #else
-                    let (bytes, _) = try await session.bytes(for: urlRequest)
+                    let (bytes, response) = try await session.bytes(for: urlRequest)
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        throw TachikomaError.networkError(NSError(domain: "Invalid response", code: 0))
+                    }
+                    guard httpResponse.statusCode == 200 else {
+                        var errorText = ""
+                        for try await line in bytes.lines {
+                            if errorText.count >= 1000 {
+                                break
+                            }
+                            errorText += line
+                        }
+                        throw TachikomaError.apiError(
+                            "LM Studio Error (HTTP \(httpResponse.statusCode)): \(errorText)",
+                        )
+                    }
 
+                    var finishReason: FinishReason?
+                    var sawTerminal = false
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data: ") else { continue }
 
                         let jsonString = String(line.dropFirst(6))
-                        guard jsonString != "[DONE]" else {
+                        if jsonString == "[DONE]" {
+                            continuation.yield(.done(finishReason: finishReason))
+                            sawTerminal = true
                             continuation.finish()
                             return
                         }
 
-                        if
+                        guard
                             let data = jsonString.data(using: .utf8),
-                            let chunk = try? self.decoder.decode(LMStudioStreamChunk.self, from: data),
-                            let delta = chunk.choices.first?.delta
-                        {
-                            // Parse multi-channel responses
+                            let chunk = try? self.decoder.decode(LMStudioStreamChunk.self, from: data) else { continue }
+
+                        if let reason = chunk.choices.first?.finish_reason {
+                            finishReason = self.mapFinishReason(reason) ?? finishReason
+                        }
+                        if let delta = chunk.choices.first?.delta {
                             if let content = delta.content {
                                 let channels = LocalModelResponseParser.parseChanneledResponse(content)
-
                                 for (channel, text) in channels {
                                     continuation.yield(TextStreamDelta.text(text, channel: channel))
                                 }
                             }
-
-                            // Handle tool calls - emit as text for now
                             if let toolCalls = delta.tool_calls {
                                 for toolCall in toolCalls {
                                     if let name = toolCall.function?.name {
@@ -203,7 +221,14 @@ public actor LMStudioProvider: ModelProvider {
                         }
                     }
 
-                    continuation.finish()
+                    if let finishReason, !sawTerminal {
+                        continuation.yield(.done(finishReason: finishReason))
+                        continuation.finish()
+                        return
+                    }
+                    throw TachikomaError.apiError(
+                        "LM Studio stream ended before a completion status",
+                    )
                     #endif
                 } catch {
                     continuation.finish(throwing: error)
