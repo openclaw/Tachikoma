@@ -271,7 +271,7 @@ struct StreamTextMaxStepsTests {
     }
 
     @Test
-    func `a cancelled tool that returns normally does not open a follow-up`() async throws {
+    func `a cancelled tool that returns normally does not open a follow-up`() async {
         let gate = ContinuationGate()
         let provider = ScriptedStreamProvider(scripts: [
             [
@@ -374,11 +374,11 @@ private final class ContinuationGate: @unchecked Sendable {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func store(_ resume: @escaping (String) -> Void) {
-        lock.lock()
-        stored = resume
-        let pending = waiters
-        waiters.removeAll()
-        lock.unlock()
+        self.lock.lock()
+        self.stored = resume
+        let pending = self.waiters
+        self.waiters.removeAll()
+        self.lock.unlock()
         for waiter in pending {
             waiter.resume()
         }
@@ -386,21 +386,21 @@ private final class ContinuationGate: @unchecked Sendable {
 
     func waitUntilStored() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lock.lock()
-            if stored != nil {
-                lock.unlock()
+            self.lock.lock()
+            if self.stored != nil {
+                self.lock.unlock()
                 continuation.resume()
                 return
             }
-            waiters.append(continuation)
-            lock.unlock()
+            self.waiters.append(continuation)
+            self.lock.unlock()
         }
     }
 
     func resume(_ value: String) {
-        lock.lock()
+        self.lock.lock()
         let stored = stored
-        lock.unlock()
+        self.lock.unlock()
         stored?(value)
     }
 }
@@ -410,15 +410,15 @@ private final class ToolCallCounter: @unchecked Sendable {
     private var counts: [String: Int] = [:]
 
     func increment(_ name: String) {
-        lock.lock()
-        counts[name, default: 0] += 1
-        lock.unlock()
+        self.lock.lock()
+        self.counts[name, default: 0] += 1
+        self.lock.unlock()
     }
 
     func count(_ name: String) -> Int {
-        lock.lock()
+        self.lock.lock()
         defer { lock.unlock() }
-        return counts[name, default: 0]
+        return self.counts[name, default: 0]
     }
 }
 
