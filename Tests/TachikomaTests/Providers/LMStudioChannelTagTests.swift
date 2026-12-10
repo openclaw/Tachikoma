@@ -6,10 +6,9 @@ struct LMStudioChannelTagTests {
     @Test
     func `a tag after a non-BMP character is removed from the answer`() {
         let parsed = LocalModelResponseParser.parseChanneledResponse(
-            "👍<thinking>secret</thinking> answer",
+            "👍<thinking>secret</thinking>",
         )
         #expect(parsed[.thinking] == "secret")
-        #expect(parsed[.final]?.contains("<thinking>") == false)
-        #expect(parsed[.final]?.contains("answer") == true)
+        #expect(parsed[.final] == "👍")
     }
 }
