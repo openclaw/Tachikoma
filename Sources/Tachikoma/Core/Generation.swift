@@ -690,18 +690,17 @@ private struct StreamedRoundTranscript {
             )))
             return
         }
-        if
-            case let .thinking(existing) = self.items.last,
-            existing.type == type,
-            existing.signature == nil
-        {
-            self.items[self.items.count - 1] = .thinking(ProviderReasoningBlock(
-                text: existing.text + fragment,
-                signature: signature,
-                type: type,
-                rawJSON: existing.rawJSON,
-            ))
-            return
+        if case let .thinking(existing) = self.items.last, existing.type == type {
+            let sameOpenBlock = existing.signature == nil || signature == nil || signature == existing.signature
+            if sameOpenBlock {
+                self.items[self.items.count - 1] = .thinking(ProviderReasoningBlock(
+                    text: existing.text + fragment,
+                    signature: signature ?? existing.signature,
+                    type: type,
+                    rawJSON: existing.rawJSON,
+                ))
+                return
+            }
         }
         self.items.append(.thinking(ProviderReasoningBlock(
             text: fragment,

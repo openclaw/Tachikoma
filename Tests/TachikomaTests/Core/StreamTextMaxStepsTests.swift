@@ -177,6 +177,51 @@ struct StreamTextMaxStepsTests {
         #expect(betweenIndex < secondThinking)
     }
 
+    @Test
+    func `follow-up keeps thinking text that arrives after its signature`() async throws {
+        let call = AgentToolCall(id: "call-1", name: "lookup", arguments: [:])
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                .reasoning("", signature: "sig-1", type: "thinking"),
+                .reasoning("short thought", type: "thinking"),
+                .reasoning("", signature: "sig-2", type: "thinking"),
+                .reasoning("prefix", type: "thinking"),
+                .reasoning(" tail", type: "thinking"),
+                .tool(call),
+                .done(finishReason: .toolCalls),
+            ],
+            [
+                .text("Sunny"),
+                .done(finishReason: .stop),
+            ],
+        ])
+        let tool = AgentTool(
+            name: "lookup",
+            description: "Look up the weather",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            AnyAgentToolValue(string: "weather")
+        }
+        let configuration = TachikomaConfiguration(loadFromEnvironment: false)
+        configuration.setAPIKey("local-anthropic", for: .anthropic)
+        let result = try await streamText(
+            model: .anthropic(.opus45),
+            provider: provider,
+            messages: [.user("weather")],
+            tools: [tool],
+            maxSteps: 2,
+            configuration: configuration,
+        )
+        _ = try await Self.collect(result)
+        let followUp = try #require(provider.recordedRequests().dropFirst().first)
+        let thinking = followUp.messages.filter { $0.channel == .thinking }
+        #expect(thinking.count == 2)
+        #expect(Self.thinkingText(thinking[0]) == "short thought")
+        #expect(thinking[0].metadata?.customData?["anthropic.thinking.signature"] == "sig-1")
+        #expect(Self.thinkingText(thinking[1]) == "prefix tail")
+        #expect(thinking[1].metadata?.customData?["anthropic.thinking.signature"] == "sig-2")
+    }
+
     private static func thinkingText(_ message: ModelMessage) -> String {
         message.content.compactMap { part in
             if case let .text(text) = part {
