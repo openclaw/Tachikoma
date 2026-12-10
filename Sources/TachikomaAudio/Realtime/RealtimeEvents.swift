@@ -165,7 +165,11 @@ public struct RealtimeSessionConfig: Codable, Sendable {
         self.voice = config.voice
         self.inputAudioFormat = config.inputAudioFormat
         self.outputAudioFormat = config.outputAudioFormat
-        self.inputAudioTranscription = nil
+        if let model = config.inputAudioTranscription?.model {
+            self.inputAudioTranscription = TranscriptionConfig(model: model)
+        } else {
+            self.inputAudioTranscription = nil
+        }
         switch config.turnDetection?.type {
         case .some(.none):
             self.storedTurnDetection = nil
