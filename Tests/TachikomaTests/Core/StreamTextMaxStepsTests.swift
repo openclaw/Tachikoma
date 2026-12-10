@@ -50,6 +50,142 @@ struct StreamTextMaxStepsTests {
         #expect(fixture.provider.recordedRequests().count == 1)
     }
 
+    @Test
+    func `follow-up keeps encrypted reasoning before the tool call`() async throws {
+        let reasoning = ModelMessage.ContentPart.ReasoningContent(
+            id: "rs_123",
+            encryptedContent: "sealed-reasoning",
+            summary: [.init(type: "summary_text", text: "Checking the weather")],
+        )
+        let call = AgentToolCall(
+            id: "call-1",
+            name: "lookup",
+            arguments: ["city": AnyAgentToolValue(string: "Paris")],
+        )
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                .reasoning(reasoning),
+                .tool(call),
+                .done(finishReason: .toolCalls),
+            ],
+            [
+                .text("Sunny"),
+                .done(finishReason: .stop),
+            ],
+        ])
+        let tool = AgentTool(
+            name: "lookup",
+            description: "Look up the weather",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            AnyAgentToolValue(string: "weather")
+        }
+        let result = try await streamText(
+            model: .custom(provider: provider),
+            provider: provider,
+            messages: [.user("weather")],
+            tools: [tool],
+            maxSteps: 2,
+            configuration: TachikomaConfiguration(loadFromEnvironment: false),
+        )
+        _ = try await Self.collect(result)
+        let followUp = try #require(provider.recordedRequests().dropFirst().first)
+        let assistant = try #require(followUp.messages.first { message in
+            message.content.contains { part in
+                if case .reasoning = part {
+                    return true
+                }
+                return false
+            }
+        })
+        guard case let .reasoning(item) = assistant.content.first else {
+            Issue.record("Expected encrypted reasoning")
+            return
+        }
+        #expect(item.id == "rs_123")
+        #expect(item.encryptedContent == "sealed-reasoning")
+        guard case let .toolCall(toolCall) = assistant.content.last else {
+            Issue.record("Expected the tool call after reasoning")
+            return
+        }
+        #expect(toolCall.id == "call-1")
+    }
+
+    @Test
+    func `follow-up keeps signed thinking blocks separate`() async throws {
+        let call = AgentToolCall(
+            id: "call-1",
+            name: "lookup",
+            arguments: [:],
+        )
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                .reasoning("thinking-1", signature: "sig-1", type: "thinking"),
+                .text("between"),
+                .reasoning("thinking-2", signature: "sig-2", type: "thinking"),
+                .reasoning("secret-1", type: "redacted_thinking"),
+                .reasoning("secret-2", type: "redacted_thinking"),
+                .tool(call),
+                .done(finishReason: .toolCalls),
+            ],
+            [
+                .text("Sunny"),
+                .done(finishReason: .stop),
+            ],
+        ])
+        let tool = AgentTool(
+            name: "lookup",
+            description: "Look up the weather",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            AnyAgentToolValue(string: "weather")
+        }
+        let configuration = TachikomaConfiguration(loadFromEnvironment: false)
+        configuration.setAPIKey("local-anthropic", for: .anthropic)
+        let result = try await streamText(
+            model: .anthropic(.opus45),
+            provider: provider,
+            messages: [.user("weather")],
+            tools: [tool],
+            maxSteps: 2,
+            configuration: configuration,
+        )
+        _ = try await Self.collect(result)
+        let followUp = try #require(provider.recordedRequests().dropFirst().first)
+        let thinking = followUp.messages.filter { $0.channel == .thinking }
+        #expect(thinking.count == 4)
+        #expect(Self.thinkingText(thinking[0]) == "thinking-1")
+        #expect(thinking[0].metadata?.customData?["anthropic.thinking.signature"] == "sig-1")
+        #expect(Self.thinkingText(thinking[1]) == "thinking-2")
+        #expect(thinking[1].metadata?.customData?["anthropic.thinking.signature"] == "sig-2")
+        #expect(Self.thinkingText(thinking[2]) == "secret-1")
+        #expect(thinking[2].metadata?.customData?["anthropic.thinking.type"] == "redacted_thinking")
+        #expect(Self.thinkingText(thinking[3]) == "secret-2")
+        let betweenIndex = try #require(followUp.messages.firstIndex { message in
+            message.channel != .thinking && message.content.contains { part in
+                if case let .text(text) = part {
+                    return text == "between"
+                }
+                return false
+            }
+        })
+        let firstThinking = try #require(followUp.messages.firstIndex { $0.channel == .thinking })
+        let secondThinking = try #require(followUp.messages.lastIndex { message in
+            message.channel == .thinking && Self.thinkingText(message) == "thinking-2"
+        })
+        #expect(firstThinking < betweenIndex)
+        #expect(betweenIndex < secondThinking)
+    }
+
+    private static func thinkingText(_ message: ModelMessage) -> String {
+        message.content.compactMap { part in
+            if case let .text(text) = part {
+                return text
+            }
+            return nil
+        }.joined()
+    }
+
     private static func makeFixture() -> StreamStepFixture {
         let counter = ToolExecutionCounter()
         let call = AgentToolCall(

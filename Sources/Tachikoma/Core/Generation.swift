@@ -431,16 +431,18 @@ public func streamText(
                 while true {
                     var stepText = ""
                     var stepToolCalls: [AgentToolCall] = []
-                    var stepReasoning: [ProviderReasoningBlock] = []
+                    var stepTranscript = StreamedRoundTranscript()
                     var shouldStartNextStep = false
 
                     for try await delta in activeStream {
                         if delta.type == .textDelta, let content = delta.content {
                             stepText += content
+                            stepTranscript.appendText(content)
                         } else if delta.type == .toolCall, let call = delta.toolCall {
                             stepToolCalls.append(call)
+                            stepTranscript.appendTool(call)
                         } else if delta.type == .reasoning {
-                            appendStreamedReasoning(delta, to: &stepReasoning)
+                            stepTranscript.appendReasoning(delta)
                         }
 
                         if buffersUntilDone, delta.type != .done {
@@ -524,8 +526,13 @@ public func streamText(
 
                     let roundMessages = messagesByAppendingStreamedToolRound(
                         messages: currentMessages,
+                        nativeMessages: stepTranscript.messages(
+                            model: capturedModel,
+                            provider: provider,
+                            configuration: resolvedConfiguration,
+                        ),
                         text: stepText,
-                        reasoning: stepReasoning,
+                        reasoning: [],
                         toolCalls: stepToolCalls,
                         model: capturedModel,
                         provider: provider,
@@ -642,28 +649,114 @@ private func streamHasExecutableToolCall(_ toolCalls: [AgentToolCall], tools: [A
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-private func appendStreamedReasoning(_ delta: TextStreamDelta, to blocks: inout [ProviderReasoningBlock]) {
-    guard delta.type == .reasoning else { return }
-    let fragment = delta.content ?? ""
-    let type = delta.reasoningType ?? "thinking"
-    let signature = delta.reasoningSignature
-    guard !fragment.isEmpty || signature != nil else { return }
-    if let index = blocks.indices.last, blocks[index].type == type {
-        let existing = blocks[index]
-        blocks[index] = ProviderReasoningBlock(
-            text: existing.text + fragment,
-            signature: signature ?? existing.signature,
-            type: type,
-            rawJSON: existing.rawJSON,
-        )
-        return
+private struct StreamedRoundTranscript {
+    private enum Item {
+        case thinking(ProviderReasoningBlock)
+        case structured(ModelMessage.ContentPart.ReasoningContent)
+        case text(String)
+        case tool(AgentToolCall)
     }
-    blocks.append(ProviderReasoningBlock(text: fragment, signature: signature, type: type))
+
+    private var items: [Item] = []
+
+    mutating func appendText(_ text: String) {
+        guard !text.isEmpty else { return }
+        if case let .text(existing) = self.items.last {
+            self.items[self.items.count - 1] = .text(existing + text)
+        } else {
+            self.items.append(.text(text))
+        }
+    }
+
+    mutating func appendTool(_ call: AgentToolCall) {
+        self.items.append(.tool(call))
+    }
+
+    mutating func appendReasoning(_ delta: TextStreamDelta) {
+        guard delta.type == .reasoning else { return }
+        if let structured = delta.reasoningContent {
+            self.items.append(.structured(structured))
+            return
+        }
+        let fragment = delta.content ?? ""
+        let type = delta.reasoningType ?? "thinking"
+        let signature = delta.reasoningSignature
+        guard !fragment.isEmpty || signature != nil else { return }
+        if type == "redacted_thinking" {
+            self.items.append(.thinking(ProviderReasoningBlock(
+                text: fragment,
+                signature: signature,
+                type: type,
+            )))
+            return
+        }
+        if
+            case let .thinking(existing) = self.items.last,
+            existing.type == type,
+            existing.signature == nil
+        {
+            self.items[self.items.count - 1] = .thinking(ProviderReasoningBlock(
+                text: existing.text + fragment,
+                signature: signature,
+                type: type,
+                rawJSON: existing.rawJSON,
+            ))
+            return
+        }
+        self.items.append(.thinking(ProviderReasoningBlock(
+            text: fragment,
+            signature: signature,
+            type: type,
+        )))
+    }
+
+    func messages(
+        model: LanguageModel,
+        provider: any ModelProvider,
+        configuration: TachikomaConfiguration,
+    )
+        -> [ModelMessage]
+    {
+        var messages: [ModelMessage] = []
+        var assistantParts: [ModelMessage.ContentPart] = []
+
+        func flushAssistant() {
+            guard !assistantParts.isEmpty else { return }
+            messages.append(ModelMessage(role: .assistant, content: assistantParts))
+            assistantParts.removeAll(keepingCapacity: true)
+        }
+
+        for item in self.items {
+            switch item {
+            case let .thinking(block):
+                flushAssistant()
+                messages.append(ModelMessage(
+                    role: .assistant,
+                    content: [.text(block.text)],
+                    channel: .thinking,
+                    metadata: .init(customData: model.anthropicThinkingMetadata(
+                        for: block,
+                        provider: provider,
+                        configuration: configuration,
+                    )),
+                ))
+            case let .structured(reasoning):
+                assistantParts.append(.reasoning(reasoning))
+            case let .text(text):
+                assistantParts.append(.text(text))
+            case let .tool(call):
+                assistantParts.append(.toolCall(call))
+            }
+        }
+        flushAssistant()
+        return messages
+    }
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 private func messagesByAppendingStreamedToolRound(
     messages: [ModelMessage],
+    nativeMessages: [ModelMessage] = [],
     text: String,
     reasoning: [ProviderReasoningBlock],
     toolCalls: [AgentToolCall],
@@ -675,7 +768,7 @@ private func messagesByAppendingStreamedToolRound(
 {
     var updated = messages
     let history = model.responseHistoryMessages(
-        nativeMessages: [],
+        nativeMessages: nativeMessages,
         text: text,
         reasoning: reasoning,
         toolCalls: toolCalls,
@@ -1508,7 +1601,7 @@ extension LanguageModel {
         }
     }
 
-    private func anthropicThinkingMetadata(
+    fileprivate func anthropicThinkingMetadata(
         for reasoning: ProviderReasoningBlock,
         provider: any ModelProvider,
         configuration: TachikomaConfiguration,
