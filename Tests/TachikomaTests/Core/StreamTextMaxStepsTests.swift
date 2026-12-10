@@ -221,6 +221,55 @@ struct StreamTextMaxStepsTests {
         #expect(thinking[1].metadata?.customData?["anthropic.thinking.signature"] == "sig-2")
     }
 
+    @Test
+    func `cancellation during the first tool does not run the second`() async throws {
+        let calls = ToolCallCounter()
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                .tool(AgentToolCall(id: "one", name: "first", arguments: [:])),
+                .tool(AgentToolCall(id: "two", name: "second", arguments: [:])),
+                .done(finishReason: .toolCalls),
+            ],
+        ])
+        let first = AgentTool(
+            name: "first",
+            description: "First",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            calls.increment("first")
+            try await Task.sleep(for: .seconds(30))
+            return AnyAgentToolValue(string: "ok")
+        }
+        let second = AgentTool(
+            name: "second",
+            description: "Second",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            calls.increment("second")
+            return AnyAgentToolValue(string: "ok")
+        }
+        let task = Task {
+            let result = try await streamText(
+                model: .custom(provider: provider),
+                provider: provider,
+                messages: [.user("weather")],
+                tools: [first, second],
+                maxSteps: 2,
+                configuration: TachikomaConfiguration(loadFromEnvironment: false),
+            )
+            for try await _ in result.stream {}
+        }
+        let started = Date()
+        while calls.count("first") == 0, Date().timeIntervalSince(started) < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        task.cancel()
+        _ = try? await task.value
+        #expect(calls.count("first") == 1)
+        #expect(calls.count("second") == 0)
+        #expect(provider.recordedRequests().count == 1)
+    }
+
     private static func thinkingText(_ message: ModelMessage) -> String {
         message.content.compactMap { part in
             if case let .text(text) = part {
@@ -278,6 +327,23 @@ struct StreamTextMaxStepsTests {
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private final class ToolCallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    func increment(_ name: String) {
+        lock.lock()
+        counts[name, default: 0] += 1
+        lock.unlock()
+    }
+
+    func count(_ name: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[name, default: 0]
+    }
+}
+
 private final class ScriptedStreamProvider: ModelProvider, @unchecked Sendable {
     let modelId = "scripted-stream"
     let baseURL: String? = nil

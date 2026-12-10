@@ -155,7 +155,7 @@ public func generateText(
         }
 
         if !responseToolCalls.isEmpty, canExecuteToolCalls {
-            let execution = await executeResolvedToolCalls(
+            let execution = try await executeResolvedToolCalls(
                 responseToolCalls,
                 tools: tools,
                 messages: currentMessages,
@@ -538,7 +538,8 @@ public func streamText(
                         provider: provider,
                         configuration: resolvedConfiguration,
                     )
-                    let execution = await executeResolvedToolCalls(
+                    try Task.checkCancellation()
+                    let execution = try await executeResolvedToolCalls(
                         stepToolCalls,
                         tools: tools,
                         messages: roundMessages,
@@ -593,12 +594,13 @@ private func executeResolvedToolCalls(
     settings: GenerationSettings,
     sessionId: String?,
     stepIndex: Int,
-) async
+) async throws
     -> ResolvedToolExecution
 {
     var updatedMessages = messages
     var results: [AgentToolResult] = []
     for toolCall in toolCalls {
+        try Task.checkCancellation()
         guard let tool = tools?.first(where: { $0.name == toolCall.name }) else { continue }
         let toolResult: AgentToolResult
         do {
@@ -626,6 +628,8 @@ private func executeResolvedToolCalls(
             let toolArguments = AgentToolArguments(toolCall.arguments)
             let result = try await tool.execute(toolArguments, context: context)
             toolResult = AgentToolResult.success(toolCallId: toolCall.id, result: result)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let failure as AgentToolExecutionFailure {
             toolResult = AgentToolResult.error(toolCallId: toolCall.id, failure: failure)
         } catch {
