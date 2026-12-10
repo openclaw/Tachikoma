@@ -1421,6 +1421,79 @@ struct OpenAIResponsesProviderTests {
         }
     }
 
+    @Test
+    func `Responses stream without a terminal event fails`() async throws {
+        let config = TachikomaConfiguration(loadFromEnvironment: false)
+        config.setAPIKey("live-openai", for: .openai)
+        let partial = Self.streamEventJSON([
+            "type": "response.output_text.delta",
+            "delta": "partial",
+        ])
+        let completed = Self.streamEventJSON(["type": "response.completed"])
+
+        try await self.expectUnterminatedResponsesStream(
+            config: config,
+            payload: Self.responsesStreamPayload(chunks: [partial]),
+        )
+        try await self.expectUnterminatedResponsesStream(
+            config: config,
+            payload: Self.responsesStreamPayload(chunks: [partial], includeDoneMarker: false),
+        )
+
+        try await self.withMockedSession { request in
+            NetworkMocking.streamResponse(
+                for: request,
+                data: Self.responsesStreamPayload(chunks: [partial, completed]),
+            )
+        } operation: { session in
+            let provider = try OpenAIResponsesProvider(model: .gpt55, configuration: config, session: session)
+            let stream = try await provider.streamText(request: self.sampleRequest)
+            var text = ""
+            var finishReason: FinishReason?
+            for try await delta in stream {
+                if delta.type == .textDelta {
+                    text.append(delta.content ?? "")
+                }
+                if delta.type == .done {
+                    finishReason = delta.finishReason
+                }
+            }
+            #expect(text == "partial")
+            #expect(finishReason == .stop)
+        }
+    }
+
+    private func expectUnterminatedResponsesStream(
+        config: TachikomaConfiguration,
+        payload: Data,
+    ) async throws {
+        try await self.withMockedSession { request in
+            NetworkMocking.streamResponse(for: request, data: payload)
+        } operation: { session in
+            let provider = try OpenAIResponsesProvider(model: .gpt55, configuration: config, session: session)
+            let stream = try await provider.streamText(request: self.sampleRequest)
+            var text = ""
+            do {
+                for try await delta in stream {
+                    if delta.type == .textDelta {
+                        text.append(delta.content ?? "")
+                    }
+                    if delta.type == .done {
+                        Issue.record("Unterminated stream yielded a done event")
+                    }
+                }
+                Issue.record("Unterminated stream finished successfully")
+            } catch let error as TachikomaError {
+                guard case let .apiError(message) = error else {
+                    Issue.record("Expected apiError, got \(error)")
+                    return
+                }
+                #expect(text == "partial")
+                #expect(message.contains("terminal response event"))
+            }
+        }
+    }
+
     private var sampleRequest: ProviderRequest {
         ProviderRequest(
             messages: [ModelMessage(role: .user, content: [.text("ping")])],
@@ -1479,14 +1552,16 @@ struct OpenAIResponsesProviderTests {
         return data
     }
 
-    private static func responsesStreamPayload(chunks: [String]) -> Data {
+    private static func responsesStreamPayload(chunks: [String], includeDoneMarker: Bool = true) -> Data {
         var data = Data()
         for chunk in chunks {
             data.append("data: ".utf8Data())
             data.append(chunk.utf8Data())
             data.append("\n\n".utf8Data())
         }
-        data.append("data: [DONE]\n\n".utf8Data())
+        if includeDoneMarker {
+            data.append("data: [DONE]\n\n".utf8Data())
+        }
         return data
     }
 
