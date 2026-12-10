@@ -825,7 +825,7 @@ public final class AnthropicProvider: ModelProvider {
                                     if !accumulatedReasoning.isEmpty {
                                         continuation.yield(TextStreamDelta.reasoning(
                                             accumulatedReasoning,
-                                            signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
+                                            signature: currentReasoningSignature,
                                             type: currentReasoningType,
                                         ))
                                         accumulatedReasoning = ""
@@ -880,7 +880,7 @@ public final class AnthropicProvider: ModelProvider {
                                     if !accumulatedReasoning.isEmpty {
                                         continuation.yield(TextStreamDelta.reasoning(
                                             accumulatedReasoning,
-                                            signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
+                                            signature: currentReasoningSignature,
                                             type: currentReasoningType,
                                         ))
                                         accumulatedReasoning = ""

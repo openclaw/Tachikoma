@@ -691,8 +691,9 @@ private struct StreamedRoundTranscript {
             return
         }
         if case let .thinking(existing) = self.items.last, existing.type == type {
-            let sameOpenBlock = existing.signature == nil || signature == nil || signature == existing.signature
-            if sameOpenBlock {
+            let previousBlockIsComplete = existing.signature != nil && !existing.text.isEmpty
+            let continuesOpenBlock = !previousBlockIsComplete || signature == existing.signature
+            if continuesOpenBlock {
                 self.items[self.items.count - 1] = .thinking(ProviderReasoningBlock(
                     text: existing.text + fragment,
                     signature: signature ?? existing.signature,

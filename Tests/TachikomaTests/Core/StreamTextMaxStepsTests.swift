@@ -183,10 +183,9 @@ struct StreamTextMaxStepsTests {
         let provider = ScriptedStreamProvider(scripts: [
             [
                 .reasoning("", signature: "sig-1", type: "thinking"),
-                .reasoning("short thought", type: "thinking"),
+                .reasoning("short thought", signature: "sig-1", type: "thinking"),
+                .reasoning("abcdefghijklmnopqrst", type: "thinking"),
                 .reasoning("", signature: "sig-2", type: "thinking"),
-                .reasoning("prefix", type: "thinking"),
-                .reasoning(" tail", type: "thinking"),
                 .tool(call),
                 .done(finishReason: .toolCalls),
             ],
@@ -218,7 +217,7 @@ struct StreamTextMaxStepsTests {
         #expect(thinking.count == 2)
         #expect(Self.thinkingText(thinking[0]) == "short thought")
         #expect(thinking[0].metadata?.customData?["anthropic.thinking.signature"] == "sig-1")
-        #expect(Self.thinkingText(thinking[1]) == "prefix tail")
+        #expect(Self.thinkingText(thinking[1]) == "abcdefghijklmnopqrst")
         #expect(thinking[1].metadata?.customData?["anthropic.thinking.signature"] == "sig-2")
     }
 
