@@ -1433,15 +1433,25 @@ extension LanguageModel {
 @discardableResult
 public func generate(
     _ prompt: String,
-    using _: Model? = nil,
-    system _: String? = nil,
-    tools _: [AgentTool]? = nil,
-    timeout _: TimeInterval? = nil,
+    using model: Model? = nil,
+    system: String? = nil,
+    tools: [AgentTool]? = nil,
+    timeout: TimeInterval? = nil,
 ) async throws
     -> String
 {
-    // For now, just return a mock response since we don't have provider implementations
-    "Mock response for prompt: \(prompt)"
+    var messages: [ModelMessage] = []
+    if let system {
+        messages.append(.system(system))
+    }
+    messages.append(.user(prompt))
+    let result = try await generateText(
+        model: model ?? .default,
+        messages: messages,
+        tools: tools,
+        timeout: timeout,
+    )
+    return result.text
 }
 
 /// Simple text generation from a prompt (convenience wrapper) - with LanguageModel enum
