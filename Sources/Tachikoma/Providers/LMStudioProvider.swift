@@ -169,40 +169,73 @@ public actor LMStudioProvider: ModelProvider {
                     #else
                     let (bytes, _) = try await session.bytes(for: urlRequest)
 
+                    var pendingCalls = LMStudioStreamToolAccumulator()
+                    var didEmitToolCalls = false
+
+                    func allowsCompletedToolCalls(_ finishReason: String?) -> Bool {
+                        switch finishReason?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                        case nil, "", "stop", "tool_calls":
+                            true
+                        default:
+                            false
+                        }
+                    }
+
+                    func emitCompletedToolCalls(finishReason: String?) throws {
+                        guard
+                            !didEmitToolCalls, allowsCompletedToolCalls(finishReason),
+                            !pendingCalls.isEmpty else { return }
+                        let calls = try pendingCalls.finish()
+                        didEmitToolCalls = true
+                        for call in calls {
+                            continuation.yield(TextStreamDelta.tool(call))
+                        }
+                    }
+
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data: ") else { continue }
 
                         let jsonString = String(line.dropFirst(6))
-                        guard jsonString != "[DONE]" else {
+                        if jsonString.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
+                            try emitCompletedToolCalls(finishReason: nil)
                             continuation.finish()
                             return
                         }
 
-                        if
+                        guard
                             let data = jsonString.data(using: .utf8),
                             let chunk = try? self.decoder.decode(LMStudioStreamChunk.self, from: data),
-                            let delta = chunk.choices.first?.delta
-                        {
-                            // Parse multi-channel responses
-                            if let content = delta.content {
-                                let channels = LocalModelResponseParser.parseChanneledResponse(content)
+                            let choice = chunk.choices.first else { continue }
 
-                                for (channel, text) in channels {
-                                    continuation.yield(TextStreamDelta.text(text, channel: channel))
-                                }
+                        let delta = choice.delta
+                        if let content = delta.content {
+                            let channels = LocalModelResponseParser.parseChanneledResponse(content)
+                            for (channel, text) in channels {
+                                continuation.yield(TextStreamDelta.text(text, channel: channel))
                             }
+                        }
 
-                            // Handle tool calls - emit as text for now
-                            if let toolCalls = delta.tool_calls {
-                                for toolCall in toolCalls {
-                                    if let name = toolCall.function?.name {
-                                        continuation.yield(TextStreamDelta.text("[Calling tool: \(name)]"))
-                                    }
-                                }
+                        if let toolCalls = delta.tool_calls {
+                            for toolCall in toolCalls {
+                                try pendingCalls.append(
+                                    index: toolCall.index,
+                                    id: toolCall.id,
+                                    name: toolCall.function?.name,
+                                    arguments: toolCall.function?.arguments,
+                                )
                             }
+                        }
+
+                        if choice.finish_reason != nil {
+                            try emitCompletedToolCalls(finishReason: choice.finish_reason)
+                            continuation.finish()
+                            return
                         }
                     }
 
+                    if !pendingCalls.isEmpty {
+                        try emitCompletedToolCalls(finishReason: nil)
+                    }
                     continuation.finish()
                     #endif
                 } catch {
@@ -427,6 +460,91 @@ private struct LMStudioResponse: Decodable {
         let prompt_tokens: Int
         let completion_tokens: Int
         let total_tokens: Int
+    }
+}
+
+/// Assembles OpenAI-style tool-call fragments. Nothing is yielded until id, name, and arguments are complete.
+private struct LMStudioStreamToolAccumulator {
+    private struct PendingCall {
+        var id: String?
+        var name: String?
+        var arguments: String?
+    }
+
+    private var calls: [PendingCall] = []
+    private var positions: [Int: Int] = [:]
+
+    var isEmpty: Bool {
+        self.calls.isEmpty
+    }
+
+    mutating func append(index: Int?, id: String?, name: String?, arguments: String?) throws {
+        let position: Int
+        if let index {
+            guard index >= 0 else {
+                throw TachikomaError.apiError("LM Studio stream returned a negative tool-call index")
+            }
+            if let existing = self.positions[index] {
+                position = existing
+            } else {
+                position = self.calls.count
+                self.positions[index] = position
+                self.calls.append(PendingCall())
+            }
+        } else {
+            guard let name, !name.isEmpty, arguments != nil else {
+                throw TachikomaError.apiError("LM Studio stream returned an unindexed tool-call fragment")
+            }
+            position = self.calls.count
+            self.calls.append(PendingCall())
+        }
+
+        if let id, !id.isEmpty {
+            guard self.calls[position].id == nil || self.calls[position].id == id else {
+                throw TachikomaError.apiError("LM Studio stream changed a tool-call identifier")
+            }
+            self.calls[position].id = id
+        }
+        if let name, !name.isEmpty {
+            guard self.calls[position].name == nil || self.calls[position].name == name else {
+                throw TachikomaError.apiError("LM Studio stream changed a tool-call name")
+            }
+            self.calls[position].name = name
+        }
+        if let arguments {
+            if self.calls[position].arguments == nil {
+                self.calls[position].arguments = arguments
+            } else {
+                self.calls[position].arguments?.append(contentsOf: arguments)
+            }
+        }
+    }
+
+    func finish() throws -> [AgentToolCall] {
+        var identifiers: Set<String> = []
+        return try self.calls.map { pending in
+            guard let name = pending.name, !name.isEmpty else {
+                throw TachikomaError.apiError("LM Studio stream ended with an unnamed tool call")
+            }
+            guard let encodedArguments = pending.arguments else {
+                throw TachikomaError.apiError("LM Studio stream ended without tool-call arguments")
+            }
+            guard let id = pending.id, !id.isEmpty else {
+                throw TachikomaError.apiError("LM Studio stream ended without a tool-call identifier")
+            }
+            guard identifiers.insert(id).inserted else {
+                throw TachikomaError.apiError("LM Studio stream returned duplicate tool-call identifiers")
+            }
+            let arguments: [String: AnyAgentToolValue]
+            do {
+                arguments = try OpenAICompatibleToolCallAccumulator.decodeArguments(encodedArguments)
+            } catch {
+                throw TachikomaError.apiError(
+                    "LM Studio stream ended with invalid or incomplete tool-call arguments",
+                )
+            }
+            return AgentToolCall(id: id, name: name, arguments: arguments)
+        }
     }
 }
 
