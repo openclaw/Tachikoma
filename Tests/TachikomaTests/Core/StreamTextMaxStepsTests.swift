@@ -270,6 +270,47 @@ struct StreamTextMaxStepsTests {
         #expect(provider.recordedRequests().count == 1)
     }
 
+    @Test
+    func `a cancelled tool that returns normally does not open a follow-up`() async throws {
+        let gate = ContinuationGate()
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                .tool(AgentToolCall(id: "call-1", name: "lookup", arguments: [:])),
+                .done(finishReason: .toolCalls),
+            ],
+            [
+                .text("Sunny"),
+                .done(finishReason: .stop),
+            ],
+        ])
+        let tool = AgentTool(
+            name: "lookup",
+            description: "Look up the weather",
+            parameters: AgentToolParameters(properties: [:], required: []),
+        ) { _ in
+            let value: String = await withCheckedContinuation { continuation in
+                gate.store { continuation.resume(returning: $0) }
+            }
+            return AnyAgentToolValue(string: value)
+        }
+        let task = Task {
+            let result = try await streamText(
+                model: .custom(provider: provider),
+                provider: provider,
+                messages: [.user("weather")],
+                tools: [tool],
+                maxSteps: 2,
+                configuration: TachikomaConfiguration(loadFromEnvironment: false),
+            )
+            for try await _ in result.stream {}
+        }
+        await gate.waitUntilStored()
+        task.cancel()
+        gate.resume("weather")
+        _ = try? await task.value
+        #expect(provider.recordedRequests().count == 1)
+    }
+
     private static func thinkingText(_ message: ModelMessage) -> String {
         message.content.compactMap { part in
             if case let .text(text) = part {
@@ -327,6 +368,43 @@ struct StreamTextMaxStepsTests {
 }
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private final class ContinuationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: ((String) -> Void)?
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func store(_ resume: @escaping (String) -> Void) {
+        lock.lock()
+        stored = resume
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+
+    func waitUntilStored() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if stored != nil {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func resume(_ value: String) {
+        lock.lock()
+        let stored = stored
+        lock.unlock()
+        stored?(value)
+    }
+}
+
 private final class ToolCallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]

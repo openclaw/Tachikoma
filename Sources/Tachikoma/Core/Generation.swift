@@ -402,6 +402,7 @@ public func streamText(
                 ) async throws
                     -> AsyncThrowingStream<TextStreamDelta, Error>
                 {
+                    try Task.checkCancellation()
                     let followUpRequest = ProviderRequest(
                         messages: roundMessages.sanitizedForProvider(
                             capturedModel,
