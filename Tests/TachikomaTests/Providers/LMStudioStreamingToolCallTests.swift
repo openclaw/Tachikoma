@@ -10,6 +10,7 @@ import FoundationNetworking
 struct LMStudioStreamToolCallTests {}
 #else
 
+@Suite(.serialized)
 struct LMStudioStreamToolCallTests {
     @Test
     func `completed tool call keeps id name and arguments`() async throws {
@@ -64,6 +65,78 @@ struct LMStudioStreamToolCallTests {
         #expect(call.id == "call_weather")
         #expect(call.name == "get_weather")
         #expect(call.arguments["city"]?.stringValue == "Paris")
+    }
+
+    @Test
+    func `bare EOF does not publish a pending tool call`() async throws {
+        let fragment: [String: Any] = [
+            "index": 0,
+            "id": "call_weather",
+            "type": "function",
+            "function": [
+                "name": "get_weather",
+                "arguments": "",
+            ],
+        ]
+        let chunks = try [
+            Self.sseChunk(["tool_calls": [fragment]]),
+        ]
+        try await Self.expectStreamError(
+            chunks: chunks,
+            message: "LM Studio stream ended before completing tool calls",
+        )
+    }
+
+    @Test
+    func `malformed tool event is not published`() async throws {
+        let fragment: [String: Any] = [
+            "index": 0,
+            "id": "call_weather",
+            "type": "function",
+            "function": [
+                "name": "get_weather",
+                "arguments": "",
+            ],
+        ]
+        let chunks = try [
+            Self.sseChunk(["content": "Hello"]),
+            Self.sseChunk(["tool_calls": [fragment]]),
+            Self.sseChunk(["tool_calls": [["index": "bad"]]]),
+            Self.sseChunk([:], finishReason: "tool_calls"),
+        ]
+        try await Self.expectStreamError(
+            chunks: chunks,
+            message: "LM Studio stream contains malformed tool-call events",
+        )
+    }
+
+    private static func expectStreamError(chunks: [String], message: String) async throws {
+        LMStudioStreamURLProtocol.setPayload((chunks + [""]).joined(separator: "\n\n").utf8Data())
+        URLProtocol.registerClass(LMStudioStreamURLProtocol.self)
+        defer { URLProtocol.unregisterClass(LMStudioStreamURLProtocol.self) }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LMStudioStreamURLProtocol.self]
+        let provider = LMStudioProvider(
+            baseURL: "http://lm-stream-fixture.test/v1",
+            modelId: "local-model",
+            sessionConfiguration: configuration,
+        )
+        let stream = try await provider.streamText(
+            request: ProviderRequest(messages: [.user("Weather in Paris")]),
+        )
+        var sawTool = false
+        do {
+            for try await delta in stream {
+                if delta.toolCall != nil {
+                    sawTool = true
+                }
+            }
+            Issue.record("stream finished without an error")
+        } catch {
+            #expect(String(describing: error).contains(message))
+            #expect(sawTool == false)
+        }
     }
 
     private static func sseChunk(_ delta: [String: Any], finishReason: String? = nil) throws -> String {
