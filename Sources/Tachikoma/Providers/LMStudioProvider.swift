@@ -527,9 +527,10 @@ public enum LocalModelResponseParser {
         for tag in tags {
             let pattern = "<\(tag)>.*?</\(tag)>"
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) {
+                let range = NSRange(result.startIndex..., in: result)
                 result = regex.stringByReplacingMatches(
                     in: result,
-                    range: NSRange(location: 0, length: result.count),
+                    range: range,
                     withTemplate: "",
                 )
             }
