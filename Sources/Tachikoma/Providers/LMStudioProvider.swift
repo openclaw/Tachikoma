@@ -327,7 +327,7 @@ public actor LMStudioProvider: ModelProvider {
         // Extract final response or use full content
         let finalText = channels[.final] ?? content
 
-        return try ProviderResponse(
+        return ProviderResponse(
             text: finalText,
             usage: response.usage.map { usage in
                 Usage(
@@ -337,11 +337,15 @@ public actor LMStudioProvider: ModelProvider {
                 )
             },
             finishReason: self.mapFinishReason(choice.finish_reason),
-            toolCalls: choice.message.tool_calls?.map { toolCall in
-                try AgentToolCall(
+            toolCalls: choice.message.tool_calls?.compactMap { toolCall in
+                // One malformed arguments string must not discard text or the calls that parsed.
+                guard let arguments = try? self.parseToolArguments(toolCall.function.arguments) else {
+                    return nil
+                }
+                return AgentToolCall(
                     id: toolCall.id,
                     name: toolCall.function.name,
-                    arguments: self.parseToolArguments(toolCall.function.arguments),
+                    arguments: arguments,
                 )
             },
         )
@@ -357,10 +361,8 @@ public actor LMStudioProvider: ModelProvider {
     }
 
     private func parseToolArguments(_ json: String?) throws -> [String: AnyAgentToolValue] {
-        guard
-            let json,
-            let data = json.data(using: .utf8) else
-        {
+        let trimmed = json?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
             return [:]
         }
 
