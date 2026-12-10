@@ -339,6 +339,12 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             }
         }
 
+        if finishReason == .contentFilter {
+            text = ""
+            toolCalls = []
+            assistantContent = []
+        }
+
         return ProviderResponse(
             text: text,
             usage: usage,

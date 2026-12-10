@@ -825,6 +825,74 @@ struct OpenAIResponsesProviderTests {
     }
 
     @Test
+    func `Codex OAuth content filter clears accumulated text and tool calls`() async throws {
+        try await self.withIsolatedAuthState {
+            let accessToken = Self.openAIJWT(
+                accountID: "account-123",
+                expiration: Date().addingTimeInterval(3600),
+            )
+            try TKAuthManager.shared.setCredentials([
+                "OPENAI_ACCESS_TOKEN": accessToken,
+                "OPENAI_REFRESH_TOKEN": "oauth-refresh-token",
+                "OPENAI_ACCESS_EXPIRES": String(Int(Date().addingTimeInterval(3600).timeIntervalSince1970)),
+            ])
+            let config = TachikomaConfiguration(loadFromEnvironment: false)
+
+            try await self.withMockedSession { request in
+                #expect(request.url?.host == "chatgpt.com")
+                let payload = Self.responsesStreamPayload(chunks: [
+                    Self.streamEventJSON([
+                        "type": "response.output_item.done",
+                        "item": [
+                            "id": "rs_1",
+                            "type": "reasoning",
+                            "encrypted_content": "sealed",
+                            "summary": [["type": "summary_text", "text": "hidden"]],
+                        ],
+                    ]),
+                    Self.streamEventJSON([
+                        "type": "response.output_text.delta",
+                        "delta": "blocked partial",
+                    ]),
+                    Self.streamEventJSON([
+                        "type": "response.output_item.added",
+                        "item": [
+                            "id": "fc_1",
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "see",
+                        ],
+                    ]),
+                    Self.streamEventJSON([
+                        "type": "response.function_call_arguments.done",
+                        "item_id": "fc_1",
+                        "arguments": #"{"mode":"screen"}"#,
+                    ]),
+                    Self.streamEventJSON([
+                        "type": "response.incomplete",
+                        "response": [
+                            "incomplete_details": ["reason": "content_filter"],
+                            "usage": [
+                                "input_tokens": 9,
+                                "output_tokens": 2,
+                            ],
+                        ],
+                    ]),
+                ])
+                return NetworkMocking.streamResponse(for: request, data: payload)
+            } operation: { session in
+                let provider = try OpenAIResponsesProvider(model: .gpt55, configuration: config, session: session)
+                let response = try await provider.generateText(request: self.sampleRequest)
+                #expect(response.text.isEmpty)
+                #expect(response.toolCalls == nil)
+                #expect(response.assistantMessages.isEmpty)
+                #expect(response.finishReason == .contentFilter)
+                #expect(response.usage == Usage(inputTokens: 9, outputTokens: 2))
+            }
+        }
+    }
+
+    @Test
     func `API key route omits provider-native reasoning input`() async throws {
         let config = self.openAIConfig()
         let reasoning = ModelMessage.ContentPart.ReasoningContent(
