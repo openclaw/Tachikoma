@@ -117,6 +117,9 @@ struct SSERequestTests {
         let multiline = Data("data: {\"id\":1,\ndata: \"result\":{}}\n\n".utf8)
         let decoded = try #require(SSEMessageDecoder.messages(from: multiline).first)
         #expect(try JSONSerialization.jsonObject(with: decoded) is [String: Any])
+        let finalLine = Data("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".utf8)
+        let kept = SSEMessageDecoder.messages(from: finalLine)
+        #expect(kept.count == 1)
     }
 
     @Test

@@ -24,6 +24,9 @@ enum SSEMessageDecoder {
                 lines.append(String(value))
             }
         }
+        if !lines.isEmpty {
+            messages.append(contentsOf: self.jsonMessages(from: Data(lines.joined(separator: "\n").utf8)))
+        }
         return messages
     }
 
