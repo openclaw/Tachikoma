@@ -4,6 +4,8 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Reject provider events after a terminal marker and validate the entire round before executing tools or opening follow-up requests.
+
 - Defer streaming provider requests until consumption, run tool rounds up to `maxSteps` after applying generation stop conditions, retain tool results and provider reasoning in conversation history, propagate tool cancellation, expose explicit stream cancellation, return explicit results for unknown or ambiguous tools, and honor namespace/recipient qualifiers. Thanks @SebTardif (#129, #142).
 - Forward the convenience `generate(tools:)` overload to the selected provider and preserve configured realtime input transcription. Thanks @SebTardif (#134, #137).
 - Surface Anthropic streaming errors, share its tool-call parser across platforms, preserve inline tool arguments, require Responses completion events, and clear filtered Codex responses. Thanks @SebTardif (#130, #140, #141).

@@ -94,3 +94,5 @@ Built-in stateful stop conditions are copied for each streamed generation, inclu
 Embedding batch tests use gated synthetic providers to verify concurrency bounds, input-order results, and cancellation without scheduling queued requests. OpenAI embedding request/response fixtures run on macOS because they use URLProtocol; they check token input, response indices, and malformed vector rejection without contacting a provider.
 
 MCP SSE cancellation fixtures wait for an HTTP request to start, then verify that cancelling the caller stops the request and throws `CancellationError`. Transport errors retain their original code when the caller has not been cancelled.
+
+Provider streams must close after their terminal event. Extra events fail the round before tool dispatch or follow-up requests; explicit generation stop conditions may end consumption early.
