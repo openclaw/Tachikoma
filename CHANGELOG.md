@@ -4,6 +4,13 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Defer streaming provider requests until consumption, run tool rounds up to `maxSteps` after applying generation stop conditions, retain tool results and provider reasoning in conversation history, propagate tool cancellation, expose explicit stream cancellation, return explicit results for unknown or ambiguous tools, and honor namespace/recipient qualifiers. Thanks @SebTardif (#129, #142).
+- Forward the convenience `generate(tools:)` overload to the selected provider and preserve configured realtime input transcription. Thanks @SebTardif (#134, #137).
+- Surface Anthropic streaming errors, share its tool-call parser across platforms, preserve inline tool arguments, require Responses completion events, and clear filtered Codex responses. Thanks @SebTardif (#130, #140, #141).
+- Validate LM Studio streaming responses, deliver completed tool calls, assemble fragmented names and channel tags after Unicode text, and report Ollama's token counts. Thanks @SebTardif (#133, #135, #138, #143).
+- Avoid logging raw tool arguments and malformed provider event bodies.
+- Update Configuration to 1.6.0, NIO to 2.106.0, and System to 1.9.1; retain Swift Log 1.17.2 in the lockfile for the Swift 6.2 minimum.
+
 ## 0.6.2 - 2026-12-05
 
 **Highlights:** Preserve Realtime payloads and session events, harden calculator input handling, and update Swift Crypto for X25519 and Scrypt security fixes.

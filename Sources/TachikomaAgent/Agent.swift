@@ -1,4 +1,5 @@
 import Foundation
+@_spi(AgentRuntime)
 import Tachikoma
 
 extension FileManager {
@@ -93,14 +94,20 @@ public final class Agent<Context>: @unchecked Sendable {
             let modelMessages = conversationMessages.map { $0.toModelMessage() }
             let snapshotIDs = conversationMessages.map(\.id)
             let anchorID = conversationMessages.last?.id
-            let result = try await generateText(
+            let result = try await generateTextTrackingHistory(
                 model: model,
                 messages: modelMessages,
                 tools: tools.isEmpty ? nil : tools,
                 settings: settings,
                 maxSteps: 5, // Allow multi-step tool execution
                 configuration: self.configuration,
-            )
+            ) { completed in
+                guard let anchorID else { return }
+                _ = conversation.appendGeneratedMessages(
+                    Array(completed.dropFirst(modelMessages.count)),
+                    afterMessageID: anchorID, validatingSnapshotIDs: snapshotIDs,
+                )
+            }
 
             let didMerge: Bool
             if result.finishReason == .contentFilter {
@@ -149,8 +156,13 @@ public final class Agent<Context>: @unchecked Sendable {
         }
     }
 
-    /// Stream a response from the agent
+    /// Stream a response from the agent. Use `streamResult` for explicit cancellation between reads.
     public func stream(_ message: String) async throws -> AsyncThrowingStream<TextStreamDelta, Error> {
+        try await self.streamResult(message).stream
+    }
+
+    /// Create a lazy response with a cancellation handle for early exits from consumption.
+    public func streamResult(_ message: String) async throws -> AgentStreamResult {
         let streamingModel = if self.usesImplicitDefaultModel {
             LanguageModel.defaultStreaming
         } else if self.model.supportsStreaming {
@@ -163,107 +175,92 @@ public final class Agent<Context>: @unchecked Sendable {
         }
 
         let conversation = self.conversation
-        try await conversation.acquireContinuationLock()
-        let gateRelease = AsyncReleaseOnce {
-            await conversation.releaseContinuationLock()
-        }
-
-        // Add user message to conversation
-        conversation.addUserMessage(message)
-        let conversationMessages = conversation.messages
-        let modelMessages = conversationMessages.map { $0.toModelMessage() }
-        let snapshotIDs = conversationMessages.map(\.id)
-        let buffersUntilDone = self.settings.streamBuffering == .untilTerminal
-
-        // Stream response
-        let streamResult: StreamTextResult
-        do {
-            streamResult = try await streamText(
-                model: streamingModel,
-                messages: modelMessages,
-                tools: self.tools.isEmpty ? nil : self.tools,
-                settings: self.settings,
-                maxSteps: 5,
-                configuration: self.configuration,
-            )
-        } catch {
-            gateRelease.release()
-            throw error
-        }
-
-        // Track final message in conversation (this is approximate for streaming)
-        return AsyncThrowingStream<TextStreamDelta, Error> { continuation in
+        let tools = self.tools
+        let settings = self.settings
+        let configuration = self.configuration
+        let (relay, continuation) = AsyncThrowingStream<TextStreamDelta, Error>.makeStream()
+        let cancellation = AgentStreamCancellation()
+        let starter = AgentStreamStarter(cancellation: cancellation) {
             let producer = Task {
-                defer {
-                    gateRelease.release()
-                }
                 do {
-                    var assistantText = ""
-                    var bufferedDeltas: [TextStreamDelta] = []
-                    var didReceiveTerminal = false
-
-                    for try await delta in streamResult.stream {
-                        try Task.checkCancellation()
-                        if buffersUntilDone {
-                            bufferedDeltas.append(delta)
+                    try await conversation.acquireContinuationLock()
+                    let gateRelease = AsyncReleaseOnce { await conversation.releaseContinuationLock() }
+                    defer { gateRelease.release() }
+                    conversation.addUserMessage(message)
+                    let conversationMessages = conversation.messages
+                    let modelMessages = conversationMessages.map { $0.toModelMessage() }
+                    let snapshotIDs = conversationMessages.map(\.id)
+                    let streamResult = try await streamText(
+                        model: streamingModel,
+                        messages: modelMessages,
+                        tools: tools.isEmpty ? nil : tools,
+                        settings: settings,
+                        maxSteps: 5,
+                        configuration: configuration,
+                    )
+                    cancellation.install { streamResult.cancel() }
+                    var didMerge = false
+                    func mergeHistory(refused: Bool = false) throws {
+                        guard !didMerge else { return }
+                        let completed = streamResult.completedMessages ?? modelMessages
+                        let merged: Bool = if refused {
+                            conversation.mergeContentFilterResult(
+                                completed, originalMessages: modelMessages,
+                                afterMessageID: modelMessages.last?.id, validatingSnapshotIDs: snapshotIDs,
+                            )
+                        } else if let anchor = modelMessages.last?.id {
+                            conversation.appendGeneratedMessages(
+                                Array(completed.dropFirst(modelMessages.count)),
+                                afterMessageID: anchor, validatingSnapshotIDs: snapshotIDs,
+                            )
                         } else {
+                            false
+                        }
+                        guard merged else {
+                            throw TachikomaError.invalidConfiguration(
+                                "Conversation changed during streaming; refusing to merge response",
+                            )
+                        }
+                        didMerge = true
+                    }
+                    do {
+                        for try await delta in streamResult.stream {
+                            try Task.checkCancellation()
+                            if case .done = delta.type {
+                                try mergeHistory(refused: delta.finishReason == .contentFilter)
+                            }
                             continuation.yield(delta)
                         }
-
-                        // Collect assistant text
-                        if case .textDelta = delta.type, let content = delta.content {
-                            assistantText += content
+                        await streamResult.waitForCompletion(cancel: Task.isCancelled)
+                        try mergeHistory()
+                        continuation.finish()
+                    } catch {
+                        await streamResult.waitForCompletion(cancel: true)
+                        do {
+                            try mergeHistory()
+                        } catch {
+                            continuation.finish(throwing: error)
+                            return
                         }
-
-                        if case .done = delta.type {
-                            didReceiveTerminal = true
-                            guard delta.finishReason != .contentFilter else {
-                                let didRollback = conversation.replaceModelMessages(
-                                    modelMessages.droppingLastUserTurn(),
-                                    validatingSnapshotIDs: snapshotIDs,
-                                )
-                                guard didRollback else {
-                                    throw TachikomaError.invalidConfiguration(
-                                        "Conversation changed during streaming; refusing to merge response",
-                                    )
-                                }
-                                assistantText = ""
-                                bufferedDeltas.removeAll()
-                                if buffersUntilDone {
-                                    continuation.yield(delta)
-                                }
-                                continue
-                            }
-                            if buffersUntilDone {
-                                for bufferedDelta in bufferedDeltas {
-                                    continuation.yield(bufferedDelta)
-                                }
-                                bufferedDeltas.removeAll()
-                            }
-                            // Add final assistant message to conversation
-                            if !assistantText.isEmpty {
-                                conversation.addAssistantMessage(assistantText)
-                                assistantText = ""
-                            }
-                        }
+                        continuation.finish(throwing: error)
                     }
-                    if buffersUntilDone, !didReceiveTerminal, !bufferedDeltas.isEmpty {
-                        throw TachikomaError.apiError("Stream ended before provider completion status was received")
-                    }
-                    if !buffersUntilDone, !assistantText.isEmpty {
-                        try Task.checkCancellation()
-                        conversation.addAssistantMessage(assistantText)
-                    }
-
-                    continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { @Sendable _ in
-                producer.cancel()
+            continuation.onTermination = { @Sendable _ in producer.cancel() }
+            return producer
+        }
+        let stream = AsyncThrowingStream { () async throws -> TextStreamDelta? in
+            guard starter.start() else { return nil }
+            return try await withTaskCancellationHandler {
+                var iterator = relay.makeAsyncIterator()
+                return try await iterator.next()
+            } onCancel: {
+                starter.cancel()
             }
         }
+        return AgentStreamResult(stream: stream) { starter.cancel() }
     }
 
     /// Reset the agent's conversation history
@@ -289,6 +286,91 @@ public final class Agent<Context>: @unchecked Sendable {
         for message in oldMessages {
             self.conversation.addModelMessage(message)
         }
+    }
+}
+
+/// A streamed Agent response whose generation can be cancelled even between iterator reads.
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+public struct AgentStreamResult: Sendable {
+    public let stream: AsyncThrowingStream<TextStreamDelta, Error>
+    private let cancellation: @Sendable () -> Void
+
+    fileprivate init(
+        stream: AsyncThrowingStream<TextStreamDelta, Error>,
+        cancellation: @escaping @Sendable () -> Void,
+    ) {
+        self.stream = stream
+        self.cancellation = cancellation
+    }
+
+    /// Stop generation. Already-started actions may have taken effect.
+    public func cancel() {
+        self.cancellation()
+    }
+}
+
+private final class AgentStreamStarter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var startup: (@Sendable () -> Task<Void, Never>)?
+    private var task: Task<Void, Never>?
+    private var cancelled = false
+    private let cancellation: AgentStreamCancellation
+    init(cancellation: AgentStreamCancellation, startup: @escaping @Sendable () -> Task<Void, Never>) {
+        self.cancellation = cancellation
+        self.startup = startup
+    }
+
+    func start() -> Bool {
+        if Task.isCancelled {
+            self.cancel()
+            return false
+        }
+        return self.lock.withLock {
+            guard !self.cancelled || self.task != nil else { return false }
+            if let startup = self.startup {
+                self.task = startup()
+                self.startup = nil
+            }
+            return true
+        }
+    }
+
+    func cancel() {
+        let task = self.lock.withLock {
+            self.cancelled = true
+            self.startup = nil
+            return self.task
+        }
+        if !self.cancellation.cancelGeneration() {
+            task?.cancel()
+        }
+    }
+
+    deinit { self.cancel() }
+}
+
+private final class AgentStreamCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var operation: (@Sendable () -> Void)?
+    private var cancelled = false
+
+    func install(_ operation: @escaping @Sendable () -> Void) {
+        let cancelled = self.lock.withLock {
+            self.operation = operation
+            return self.cancelled
+        }
+        if cancelled {
+            operation()
+        }
+    }
+
+    func cancelGeneration() -> Bool {
+        let operation = self.lock.withLock {
+            self.cancelled = true
+            return self.operation
+        }
+        operation?()
+        return operation != nil
     }
 }
 

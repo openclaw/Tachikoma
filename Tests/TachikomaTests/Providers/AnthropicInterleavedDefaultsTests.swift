@@ -739,7 +739,7 @@ struct AnthropicInterleavedDefaultsTests {
         let event = try JSONDecoder().decode(AnthropicStreamEvent.self, from: data)
 
         #expect(event.delta?.stopReason == "end_turn")
-        #expect(event.usage?.inputTokens == 0)
+        #expect(event.usage?.inputTokens == nil)
         #expect(event.usage?.outputTokens == 42)
     }
 

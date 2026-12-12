@@ -166,10 +166,14 @@ struct OllamaStreamChunk: Codable {
     let message: Delta
     let done: Bool
     let doneReason: String?
+    let promptEvalCount: Int?
+    let evalCount: Int?
 
     enum CodingKeys: String, CodingKey {
         case model, message, done
         case doneReason = "done_reason"
+        case promptEvalCount = "prompt_eval_count"
+        case evalCount = "eval_count"
     }
 
     struct Delta: Codable {

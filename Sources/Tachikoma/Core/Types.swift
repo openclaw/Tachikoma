@@ -470,12 +470,148 @@ extension GenerationSettings: Codable {
 
 // MARK: - Streaming Types
 
+private final class StreamConsumerLifetime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private let cancel: @Sendable () -> Void
+    init(cancel: @escaping @Sendable () -> Void) {
+        self.cancel = cancel
+    }
+
+    func arm() {
+        self.lock.withLock { self.armed = true }
+    }
+
+    deinit {
+        if self.armed {
+            self.cancel()
+        }
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+func lazyTextStream(
+    next: @escaping @Sendable () async throws -> TextStreamDelta?,
+    cancel: @escaping @Sendable () -> Void,
+)
+    -> AsyncThrowingStream<TextStreamDelta, Error>
+{
+    let lifetime = StreamConsumerLifetime(cancel: cancel)
+    return AsyncThrowingStream { () async throws -> TextStreamDelta? in
+        lifetime.arm()
+        defer { withExtendedLifetime(lifetime) {} }
+        return try await withTaskCancellationHandler(operation: next, onCancel: cancel)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+final class StreamHistory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: [ModelMessage]
+    private var completion: Task<Void, Never>?
+    private var startup: (@Sendable () -> Void)?
+    private var cancelled = false
+    private var started = false
+    var hasStarted: Bool {
+        self.lock.withLock { self.started }
+    }
+
+    private var selectedStopConditions: GenerationStopConditions
+    var stopConditions: GenerationStopConditions {
+        self.lock.withLock { self.selectedStopConditions }
+    }
+
+    func setStart(_ startup: @escaping @Sendable () -> Void) {
+        self.lock.withLock { self.startup = startup }
+    }
+
+    func start(using pipeline: GenerationStopConditions? = nil) -> Bool {
+        let state = self.lock.withLock { () -> ((@Sendable () -> Void)?, Bool) in
+            guard !self.cancelled || self.started else { return (nil, false) }
+            self.started = true
+            let startup = self.startup
+            if startup != nil, let pipeline {
+                self.selectedStopConditions = pipeline
+            }
+            self.startup = nil
+            return (startup, true)
+        }
+        state.0?()
+        return state.1
+    }
+
+    func cancel() {
+        let task = self.lock.withLock {
+            self.cancelled = true
+            return self.completion
+        }
+        task?.cancel()
+    }
+
+    func setCompletion(_ task: Task<Void, Never>) {
+        let cancelled = self.lock.withLock {
+            self.completion = task
+            return self.cancelled
+        }
+        if cancelled {
+            task.cancel()
+        }
+    }
+
+    func waitForCompletion(cancel: Bool) async {
+        let task = self.lock.withLock { self.completion }
+        if cancel {
+            self.cancel()
+        }
+        await task?.value
+    }
+
+    init(_ messages: [ModelMessage], stopCondition: (any StopCondition)? = nil) {
+        self.value = messages
+        self.selectedStopConditions = GenerationStopConditions(stopCondition)
+    }
+
+    var messages: [ModelMessage] {
+        self.lock.withLock { self.value }
+    }
+
+    func replace(_ messages: [ModelMessage]) {
+        self.lock.withLock { self.value = messages }
+    }
+}
+
 /// Result from streamText function with UI transformation utilities
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 public struct StreamTextResult: Sendable {
     public let stream: AsyncThrowingStream<TextStreamDelta, Error>
     public let model: LanguageModel
     public let settings: GenerationSettings
+    private let history: StreamHistory?
+    private let pipeline: GenerationStopConditions?
+
+    @_spi(AgentRuntime)
+    public func waitForCompletion(cancel: Bool = false) async {
+        await self.history?.waitForCompletion(cancel: cancel)
+    }
+
+    @_spi(AgentRuntime)
+    public var completedMessages: [ModelMessage]? {
+        self.history?.messages
+    }
+
+    init(
+        stream: AsyncThrowingStream<TextStreamDelta, Error>,
+        model: LanguageModel,
+        settings: GenerationSettings,
+        history: StreamHistory?,
+        pipeline: GenerationStopConditions? = nil,
+    ) {
+        self.stream = stream
+        self.model = model
+        self.settings = settings
+        self.history = history
+        self.pipeline = pipeline ?? history?.stopConditions
+    }
 
     public init(
         stream: AsyncThrowingStream<TextStreamDelta, Error>,
@@ -485,6 +621,63 @@ public struct StreamTextResult: Sendable {
         self.stream = stream
         self.model = model
         self.settings = settings
+        self.history = nil
+        self.pipeline = nil
+    }
+
+    func registeringStopCondition(_ condition: any StopCondition) -> StreamTextResult? {
+        guard self.history?.hasStarted != true else { return nil }
+        return self.appendingOperation { $0.add(condition) }
+    }
+
+    func registeringFilter(_ predicate: @escaping @Sendable (TextStreamDelta) async -> Bool) -> StreamTextResult? {
+        guard self.history?.hasStarted != true else { return nil }
+        return self.appendingOperation { $0.addFilter(predicate) }
+    }
+
+    func registeringTap(_ action: @escaping @Sendable (TextStreamDelta) async -> Void) -> StreamTextResult? {
+        guard self.history?.hasStarted != true else { return nil }
+        return self.appendingOperation { $0.addTap(action) }
+    }
+
+    private func appendingOperation(_ append: (GenerationStopConditions) -> Void) -> StreamTextResult? {
+        guard let history, let pipeline else { return nil }
+        let derivedPipeline = pipeline.copy()
+        append(derivedPipeline)
+        let source = self.stream
+        let derived = AsyncThrowingStream { () async throws -> TextStreamDelta? in
+            guard history.start(using: derivedPipeline) else { return nil }
+            return try await withTaskCancellationHandler {
+                var iterator = source.makeAsyncIterator()
+                return try await iterator.next()
+            } onCancel: {
+                history.cancel()
+            }
+        }
+        return StreamTextResult(
+            stream: derived,
+            model: self.model,
+            settings: self.settings,
+            history: history,
+            pipeline: derivedPipeline,
+        )
+    }
+
+    func replacingStream(_ stream: AsyncThrowingStream<TextStreamDelta, Error>) -> StreamTextResult {
+        StreamTextResult(
+            stream: stream,
+            model: self.model,
+            settings: self.settings,
+            history: self.history,
+            pipeline: self.pipeline,
+        )
+    }
+
+    /// Cancel a generated request, including when consumption stops between iterator reads.
+    /// In-flight actions may already have taken effect. Manually initialized results retain their caller-owned
+    /// lifetime.
+    public func cancel() {
+        self.history?.cancel()
     }
 
     /// Convert stream to UI message stream response format (following Vercel AI SDK pattern)

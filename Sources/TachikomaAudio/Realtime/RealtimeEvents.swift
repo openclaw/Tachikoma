@@ -165,7 +165,13 @@ public struct RealtimeSessionConfig: Codable, Sendable {
         self.voice = config.voice
         self.inputAudioFormat = config.inputAudioFormat
         self.outputAudioFormat = config.outputAudioFormat
-        self.inputAudioTranscription = nil
+        self.transcriptionDisabled = config.inputAudioTranscription != nil && config.inputAudioTranscription?
+            .model == nil
+        if let model = config.inputAudioTranscription?.model {
+            self.inputAudioTranscription = TranscriptionConfig(model: model)
+        } else {
+            self.inputAudioTranscription = nil
+        }
         switch config.turnDetection?.type {
         case .some(.none):
             self.storedTurnDetection = nil
@@ -207,7 +213,14 @@ public struct RealtimeSessionConfig: Codable, Sendable {
 
     public var inputAudioFormat: RealtimeAudioFormat?
     public var outputAudioFormat: RealtimeAudioFormat?
-    public var inputAudioTranscription: TranscriptionConfig?
+    public var inputAudioTranscription: TranscriptionConfig? {
+        didSet {
+            if self.inputAudioTranscription != nil {
+                self.transcriptionDisabled = false
+            }
+        }
+    }
+
     public var turnDetection: TurnDetection? {
         get { self.storedTurnDetection }
         set {
@@ -235,6 +248,7 @@ public struct RealtimeSessionConfig: Codable, Sendable {
     private var storedToolChoice: String?
     private var functionToolName: String?
     private var turnDetectionDisabled: Bool
+    private var transcriptionDisabled: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, model, modalities, instructions, voice
@@ -267,6 +281,7 @@ public struct RealtimeSessionConfig: Codable, Sendable {
         self.storedToolChoice = nil
         self.functionToolName = nil
         self.turnDetectionDisabled = false
+        self.transcriptionDisabled = false
     }
 
     public init(from decoder: Decoder) throws {
@@ -282,6 +297,8 @@ public struct RealtimeSessionConfig: Codable, Sendable {
             TranscriptionConfig.self,
             forKey: .inputAudioTranscription,
         )
+        self.transcriptionDisabled = try container.contains(.inputAudioTranscription) &&
+            container.decodeNil(forKey: .inputAudioTranscription)
         if container.contains(.turnDetection), try container.decodeNil(forKey: .turnDetection) {
             self.storedTurnDetection = nil
             self.turnDetectionDisabled = true
@@ -332,7 +349,11 @@ public struct RealtimeSessionConfig: Codable, Sendable {
         try container.encodeIfPresent(self.voice, forKey: .voice)
         try container.encodeIfPresent(self.inputAudioFormat, forKey: .inputAudioFormat)
         try container.encodeIfPresent(self.outputAudioFormat, forKey: .outputAudioFormat)
-        try container.encodeIfPresent(self.inputAudioTranscription, forKey: .inputAudioTranscription)
+        if self.transcriptionDisabled {
+            try container.encodeNil(forKey: .inputAudioTranscription)
+        } else {
+            try container.encodeIfPresent(self.inputAudioTranscription, forKey: .inputAudioTranscription)
+        }
         if self.storedTurnDetection != nil {
             try container.encodeIfPresent(self.storedTurnDetection, forKey: .turnDetection)
         } else if self.turnDetectionDisabled {
