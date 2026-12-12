@@ -24,7 +24,7 @@ platforms: [
     .iOS(.v17),
 ],
 dependencies: [
-    .package(url: "https://github.com/openclaw/Tachikoma.git", from: "0.6.2"),
+    .package(url: "https://github.com/openclaw/Tachikoma.git", from: "0.7.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
