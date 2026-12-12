@@ -125,7 +125,6 @@ public actor TokenCountStopCondition: StopCondition {
             let tokenEstimate = max(1, (delta.count + 3) / 4) // Round up by adding 3
             self.currentTokens += tokenEstimate
         } else if !text.isEmpty {
-            // For full text, recalculate from scratch
             self.currentTokens = max(1, text.count / 4)
         }
         return self.currentTokens >= self.maxTokens
@@ -133,6 +132,10 @@ public actor TokenCountStopCondition: StopCondition {
 
     public func reset() async {
         self.currentTokens = 0
+    }
+
+    func shouldStopBeforeDispatch(text _: String) async -> Bool {
+        self.currentTokens >= self.maxTokens
     }
 }
 
@@ -163,7 +166,7 @@ public actor TimeoutStopCondition: StopCondition {
     }
 
     public func reset() async {
-        self.startTime = nil
+        self.startTime = self.now()
     }
 }
 
@@ -199,12 +202,12 @@ public struct AnyStopCondition: StopCondition {
     }
 
     public func shouldStop(text: String, delta: String?) async -> Bool {
+        var anyStopped = false
         for condition in self.conditions {
-            if await condition.shouldStop(text: text, delta: delta) {
-                return true
-            }
+            let stopped = await condition.shouldStop(text: text, delta: delta)
+            anyStopped = anyStopped || stopped
         }
-        return false
+        return anyStopped
     }
 
     public func reset() async {
@@ -237,12 +240,12 @@ public struct AllStopCondition: StopCondition {
     }
 
     public func shouldStop(text: String, delta: String?) async -> Bool {
+        var allStopped = true
         for condition in self.conditions {
-            if await !condition.shouldStop(text: text, delta: delta) {
-                return false
-            }
+            let stopped = await condition.shouldStop(text: text, delta: delta)
+            allStopped = allStopped && stopped
         }
-        return true
+        return allStopped
     }
 
     public func reset() async {
@@ -467,11 +470,300 @@ extension GenerationSettings {
     }
 }
 
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private protocol DispatchStopCondition {
+    func shouldStopBeforeDispatch(text: String) async -> Bool
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func dispatchShouldStop(_ condition: any StopCondition, text: String) async -> Bool {
+    if let condition = condition as? any DispatchStopCondition {
+        return await condition.shouldStopBeforeDispatch(text: text)
+    }
+    return await condition.shouldStop(text: text, delta: nil)
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension TokenCountStopCondition: DispatchStopCondition {}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AnyStopCondition: DispatchStopCondition {
+    fileprivate func shouldStopBeforeDispatch(text: String) async -> Bool {
+        for condition in self.conditions where await dispatchShouldStop(condition, text: text) {
+            return true
+        }
+        return false
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AllStopCondition: DispatchStopCondition {
+    fileprivate func shouldStopBeforeDispatch(text: String) async -> Bool {
+        for condition in self.conditions where await !dispatchShouldStop(condition, text: text) {
+            return false
+        }
+        return true
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+typealias StopTimeoutSnapshot = [ObjectIdentifier: Bool]
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private protocol StopConditionChildren {
+    var timeoutChildren: [any StopCondition] { get }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AnyStopCondition: StopConditionChildren {
+    fileprivate var timeoutChildren: [any StopCondition] {
+        self.conditions
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AllStopCondition: StopConditionChildren {
+    fileprivate var timeoutChildren: [any StopCondition] {
+        self.conditions
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func snapshotTimeoutConditions(_ condition: any StopCondition) async -> StopTimeoutSnapshot {
+    if let timeout = condition as? TimeoutStopCondition {
+        return await [ObjectIdentifier(timeout): timeout.shouldStop(text: "", delta: nil)]
+    }
+    var snapshot: StopTimeoutSnapshot = [:]
+    if let composite = condition as? any StopConditionChildren {
+        for child in composite.timeoutChildren {
+            await snapshot.merge(snapshotTimeoutConditions(child)) { _, new in new }
+        }
+    }
+    return snapshot
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func streamShouldStop(
+    _ condition: any StopCondition,
+    text: String,
+    delta: String,
+    timeouts: StopTimeoutSnapshot?,
+) async
+    -> Bool
+{
+    guard let timeouts else { return await condition.shouldStop(text: text, delta: delta) }
+    if let timeout = condition as? TimeoutStopCondition, let expired = timeouts[ObjectIdentifier(timeout)] {
+        return expired
+    }
+    if let any = condition as? AnyStopCondition {
+        var anyStopped = false
+        for child in any.timeoutChildren {
+            let stopped = await streamShouldStop(child, text: text, delta: delta, timeouts: timeouts)
+            anyStopped = anyStopped || stopped
+        }
+        return anyStopped
+    }
+    if let all = condition as? AllStopCondition {
+        var allStopped = true
+        for child in all.timeoutChildren {
+            let stopped = await streamShouldStop(child, text: text, delta: delta, timeouts: timeouts)
+            allStopped = allStopped && stopped
+        }
+        return allStopped
+    }
+    return await condition.shouldStop(text: text, delta: delta)
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private protocol GenerationStopCopying {
+    func copyForGeneration() -> any StopCondition
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func copyStopCondition(_ condition: any StopCondition) -> any StopCondition {
+    (condition as? any GenerationStopCopying)?.copyForGeneration() ?? condition
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension TokenCountStopCondition: GenerationStopCopying {
+    fileprivate nonisolated func copyForGeneration() -> any StopCondition {
+        TokenCountStopCondition(maxTokens: self.maxTokens)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension TimeoutStopCondition: GenerationStopCopying {
+    fileprivate nonisolated func copyForGeneration() -> any StopCondition {
+        TimeoutStopCondition(timeout: self.timeout, now: self.now)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension ConsecutivePatternStopCondition: GenerationStopCopying {
+    fileprivate nonisolated func copyForGeneration() -> any StopCondition {
+        ConsecutivePatternStopCondition(pattern: self.pattern, count: self.requiredCount)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension RepetitionStopCondition: GenerationStopCopying {
+    fileprivate nonisolated func copyForGeneration() -> any StopCondition {
+        RepetitionStopCondition(windowSize: self.windowSize, threshold: self.threshold)
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AnyStopCondition: GenerationStopCopying {
+    fileprivate func copyForGeneration() -> any StopCondition {
+        AnyStopCondition(self.conditions.map(copyStopCondition))
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+extension AllStopCondition: GenerationStopCopying {
+    fileprivate func copyForGeneration() -> any StopCondition {
+        AllStopCondition(self.conditions.map(copyStopCondition))
+    }
+}
+
+/// Ordered consumer operations run before tool dispatch, after buffered content is validated.
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+final class GenerationStopConditions: @unchecked Sendable {
+    private enum Operation: Sendable {
+        case stop(any StopCondition)
+        case filter(@Sendable (TextStreamDelta) async -> Bool)
+        case tap(@Sendable (TextStreamDelta) async -> Void)
+    }
+
+    private final class Entry: @unchecked Sendable {
+        let operation: Operation
+        var needsReset = true
+        var text = ""
+
+        init(_ operation: Operation) {
+            self.operation = operation
+        }
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    init(_ initial: (any StopCondition)?) {
+        if let initial {
+            self.add(initial)
+        }
+    }
+
+    func add(_ condition: any StopCondition) {
+        self.lock.withLock { self.entries.append(Entry(.stop(copyStopCondition(condition)))) }
+    }
+
+    func addFilter(_ predicate: @escaping @Sendable (TextStreamDelta) async -> Bool) {
+        self.lock.withLock { self.entries.append(Entry(.filter(predicate))) }
+    }
+
+    func addTap(_ action: @escaping @Sendable (TextStreamDelta) async -> Void) {
+        self.lock.withLock { self.entries.append(Entry(.tap(action))) }
+    }
+
+    func copy() -> GenerationStopConditions {
+        let copy = GenerationStopConditions(nil)
+        copy.entries = self.lock.withLock {
+            self.entries.map { entry in
+                if case let .stop(condition) = entry.operation {
+                    Entry(.stop(copyStopCondition(condition)))
+                } else {
+                    Entry(entry.operation)
+                }
+            }
+        }
+        return copy
+    }
+
+    func start() async {
+        _ = await self.preparedEntries()
+    }
+
+    private func preparedEntries() async -> [Entry] {
+        let entries = self.lock.withLock { self.entries }
+        for entry in entries where entry.needsReset {
+            entry.needsReset = false
+            if case let .stop(condition) = entry.operation {
+                await condition.reset()
+            }
+        }
+        return entries
+    }
+
+    func captureTimeouts() async -> StopTimeoutSnapshot {
+        var snapshot: StopTimeoutSnapshot = [:]
+        for entry in await self.preparedEntries() {
+            if case let .stop(condition) = entry.operation {
+                await snapshot.merge(snapshotTimeoutConditions(condition)) { _, new in new }
+            }
+        }
+        return snapshot
+    }
+
+    func process(_ delta: TextStreamDelta, timeouts: StopTimeoutSnapshot? = nil) async
+        -> (output: TextStreamDelta?, stopped: Bool)
+    {
+        var stopped = false
+        for entry in await self.preparedEntries() {
+            switch entry.operation {
+            case let .filter(predicate):
+                guard await predicate(delta) else { return (nil, stopped) }
+            case let .tap(action):
+                await action(delta)
+            case let .stop(condition):
+                if delta.type == .textDelta, let content = delta.content {
+                    entry.text += content
+                    if await streamShouldStop(condition, text: entry.text, delta: content, timeouts: timeouts) {
+                        stopped = true
+                    }
+                }
+            }
+        }
+        return (delta, stopped)
+    }
+
+    func shouldStopBeforeDispatch() async -> Bool {
+        for entry in await self.preparedEntries() {
+            if
+                case let .stop(condition) = entry.operation,
+                await dispatchShouldStop(condition, text: entry.text)
+            {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private actor DeferredStopStream {
+    private let source: AsyncThrowingStream<TextStreamDelta, Error>
+    private let condition: any StopCondition
+    private var stream: AsyncThrowingStream<TextStreamDelta, Error>?
+
+    init(source: AsyncThrowingStream<TextStreamDelta, Error>, condition: any StopCondition) {
+        self.source = source
+        self.condition = condition
+    }
+
+    func next() async throws -> TextStreamDelta? {
+        let stream = self.stream ?? self.source.stopWhen(self.condition)
+        self.stream = stream
+        var iterator = stream.makeAsyncIterator()
+        return try await iterator.next()
+    }
+}
+
 // MARK: - Stream Extensions for Stop Conditions
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 extension AsyncThrowingStream where Element == TextStreamDelta {
-    /// Apply stop conditions to a text stream
+    /// Stop consuming text output. Use StreamTextResult.stopWhen before mapping to control tool dispatch.
     public func stopWhen(_ condition: any StopCondition) -> AsyncThrowingStream<Element, Error> {
         // Apply stop conditions to a text stream
         AsyncThrowingStream<Element, Error> { continuation in
@@ -519,11 +811,13 @@ extension StreamTextResult {
     /// Apply stop conditions to the stream
     public func stopWhen(_ condition: any StopCondition) -> StreamTextResult {
         // Apply stop conditions to the stream
-        StreamTextResult(
-            stream: stream.stopWhen(condition),
-            model: model,
-            settings: settings,
-        )
+        if let derived = self.registeringStopCondition(condition) {
+            return derived
+        }
+        let deferred = DeferredStopStream(source: self.stream, condition: condition)
+        return self.replacingStream(lazyTextStream(next: {
+            try await deferred.next()
+        }, cancel: { self.cancel() }))
     }
 
     /// Convenience method for common stop patterns

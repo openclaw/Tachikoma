@@ -243,15 +243,22 @@ extension StreamTextResult {
     )
         -> StreamTextResult
     {
-        // Filter text deltas
-        StreamTextResult(
-            stream: stream.filter(predicate),
-            model: model,
-            settings: settings,
-        )
+        if let derived = self.registeringFilter(predicate) {
+            return derived
+        }
+        let source = self.stream
+        return self.replacingStream(lazyTextStream(next: {
+            while true {
+                var iterator = source.makeAsyncIterator()
+                guard let delta = try await iterator.next() else { return nil }
+                if await predicate(delta) {
+                    return delta
+                }
+            }
+        }, cancel: { self.cancel() }))
     }
 
-    /// Map text deltas
+    /// Map text deltas. Apply generation stop conditions before mapping to this output-only stream.
     public func map<Output: Sendable>(
         _ mapper: @escaping @Sendable (TextStreamDelta) async throws -> Output,
     )
@@ -267,12 +274,16 @@ extension StreamTextResult {
     )
         -> StreamTextResult
     {
-        // Add side effects to text stream
-        StreamTextResult(
-            stream: stream.tap(action),
-            model: model,
-            settings: settings,
-        )
+        if let derived = self.registeringTap(action) {
+            return derived
+        }
+        let source = self.stream
+        return self.replacingStream(lazyTextStream(next: {
+            var iterator = source.makeAsyncIterator()
+            guard let delta = try await iterator.next() else { return nil }
+            await action(delta)
+            return delta
+        }, cancel: { self.cancel() }))
     }
 
     /// Collect only text content from the stream

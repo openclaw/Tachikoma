@@ -1,4 +1,5 @@
 import Foundation
+@_spi(AgentRuntime)
 import Tachikoma
 
 // MARK: - Conversation Management
@@ -275,14 +276,20 @@ public final class Conversation: @unchecked Sendable {
             let anchorID = conversationMessages.last?.id
 
             // Generate response using the core API
-            let response = try await generateText(
+            let response = try await generateTextTrackingHistory(
                 model: model ?? .default,
                 messages: modelMessages,
                 tools: tools,
                 settings: .default,
                 maxSteps: maxSteps,
                 configuration: configuration,
-            )
+            ) { completed in
+                guard let anchorID else { return }
+                _ = self.appendGeneratedMessages(
+                    Array(completed.dropFirst(modelMessages.count)),
+                    afterMessageID: anchorID, validatingSnapshotIDs: snapshotIDs,
+                )
+            }
 
             let didMerge: Bool
             if response.finishReason == .contentFilter {

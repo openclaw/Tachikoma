@@ -246,8 +246,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
                             return
                         }
                     }
-                    continuation.finish()
-                    return
+                    throw Self.responsesStreamMissingTerminalError()
                     #else
                     // macOS/iOS: Use streaming API
                     let (bytes, response) = try await self.session.bytes(for: finalURLRequest)
@@ -294,7 +293,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
                         }
                     }
 
-                    continuation.finish()
+                    throw Self.responsesStreamMissingTerminalError()
                     #endif
                 } catch {
                     continuation.finish(throwing: error)
@@ -337,6 +336,12 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             case .toolResult:
                 break
             }
+        }
+
+        if finishReason == .contentFilter {
+            text = ""
+            toolCalls = []
+            assistantContent = []
         }
 
         return ProviderResponse(
@@ -385,6 +390,12 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         var yieldedReasoningItemIDs: Set<String> = []
     }
 
+    private static func responsesStreamMissingTerminalError() -> TachikomaError {
+        TachikomaError.apiError(
+            "OpenAI Responses API stream ended before a terminal response event",
+        )
+    }
+
     private static func processResponsesStreamLine(
         _ line: String,
         model: LanguageModel.OpenAI,
@@ -403,8 +414,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         }
 
         if jsonString == "[DONE]" {
-            continuation.finish()
-            return true
+            throw Self.responsesStreamMissingTerminalError()
         }
 
         guard let data = jsonString.data(using: .utf8) else {

@@ -167,43 +167,105 @@ public actor LMStudioProvider: ModelProvider {
                     continuation
                         .finish(throwing: TachikomaError.unsupportedOperation("Streaming not supported on Linux"))
                     #else
-                    let (bytes, _) = try await session.bytes(for: urlRequest)
+                    let (bytes, response) = try await session.bytes(for: urlRequest)
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        throw TachikomaError.networkError(NSError(domain: "Invalid response", code: 0))
+                    }
+                    guard httpResponse.statusCode == 200 else {
+                        var errorText = ""
+                        for try await line in bytes.lines {
+                            errorText += line.prefix(1000 - errorText.count)
+                            if errorText.count >= 1000 {
+                                break
+                            }
+                        }
+                        throw TachikomaError.apiError(
+                            "LM Studio Error (HTTP \(httpResponse.statusCode)): \(errorText)",
+                        )
+                    }
+
+                    var pendingCalls = OpenAICompatibleToolCallAccumulator(appendNameFragments: true)
+                    var channelParser = LMStudioStreamChannelParser()
+
+                    func emitCompletedToolCalls(finishReason: String?) throws -> Bool {
+                        let reason = finishReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let publishesTools = reason == nil || reason == "stop" || reason == "tool_calls"
+                        if reason == "tool_calls", pendingCalls.isEmpty {
+                            throw TachikomaError.apiError("LM Studio stream contains malformed tool-call events")
+                        }
+                        guard publishesTools, !pendingCalls.isEmpty else { return false }
+                        for call in try pendingCalls.finish() {
+                            continuation.yield(TextStreamDelta.tool(call))
+                        }
+                        return true
+                    }
 
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data: ") else { continue }
 
                         let jsonString = String(line.dropFirst(6))
-                        guard jsonString != "[DONE]" else {
+                        if jsonString.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
+                            guard pendingCalls.isEmpty else {
+                                throw TachikomaError.apiError("LM Studio stream ended before completing tool calls")
+                            }
+                            for delta in channelParser.finish() {
+                                continuation.yield(delta)
+                            }
+                            continuation.yield(.done(finishReason: .stop))
                             continuation.finish()
                             return
                         }
 
-                        if
-                            let data = jsonString.data(using: .utf8),
-                            let chunk = try? self.decoder.decode(LMStudioStreamChunk.self, from: data),
-                            let delta = chunk.choices.first?.delta
-                        {
-                            // Parse multi-channel responses
-                            if let content = delta.content {
-                                let channels = LocalModelResponseParser.parseChanneledResponse(content)
+                        guard let data = jsonString.data(using: .utf8) else { continue }
+                        let chunk: LMStudioStreamChunk
+                        do {
+                            chunk = try self.decoder.decode(LMStudioStreamChunk.self, from: data)
+                        } catch {
+                            throw TachikomaError.apiError("LM Studio stream contains a malformed event")
+                        }
+                        guard let choice = chunk.choices.first else { continue }
 
-                                for (channel, text) in channels {
-                                    continuation.yield(TextStreamDelta.text(text, channel: channel))
-                                }
+                        let delta = choice.delta
+                        if let content = delta.content {
+                            for delta in channelParser.consume(content) {
+                                continuation.yield(delta)
                             }
+                        }
 
-                            // Handle tool calls - emit as text for now
-                            if let toolCalls = delta.tool_calls {
-                                for toolCall in toolCalls {
-                                    if let name = toolCall.function?.name {
-                                        continuation.yield(TextStreamDelta.text("[Calling tool: \(name)]"))
-                                    }
-                                }
+                        if let toolCalls = delta.tool_calls {
+                            for toolCall in toolCalls {
+                                try pendingCalls.append(
+                                    OpenAIStreamChunk.Delta.ToolCall(
+                                        index: toolCall.index,
+                                        id: toolCall.id,
+                                        type: toolCall.type,
+                                        function: toolCall.function.map {
+                                            .init(name: $0.name, arguments: $0.arguments)
+                                        },
+                                    ),
+                                )
                             }
+                        }
+
+                        if choice.finish_reason != nil {
+                            for delta in channelParser.finish() {
+                                continuation.yield(delta)
+                            }
+                            let emittedTools = try emitCompletedToolCalls(finishReason: choice.finish_reason)
+                            continuation
+                                .yield(.done(finishReason: emittedTools ? .toolCalls : self
+                                        .mapFinishReason(choice.finish_reason)))
+                            continuation.finish()
+                            return
                         }
                     }
 
-                    continuation.finish()
+                    if !pendingCalls.isEmpty {
+                        throw TachikomaError.apiError(
+                            "LM Studio stream ended before completing tool calls",
+                        )
+                    }
+                    throw TachikomaError.apiError("LM Studio stream ended before a completion status")
                     #endif
                 } catch {
                     continuation.finish(throwing: error)
@@ -527,15 +589,77 @@ public enum LocalModelResponseParser {
         for tag in tags {
             let pattern = "<\(tag)>.*?</\(tag)>"
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) {
+                let range = NSRange(result.startIndex..., in: result)
                 result = regex.stringByReplacingMatches(
                     in: result,
-                    range: NSRange(location: 0, length: result.count),
+                    range: range,
                     withTemplate: "",
                 )
             }
         }
 
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Recognize channel tags without leaking tags split across SSE content fragments.
+private struct LMStudioStreamChannelParser {
+    private struct Tag {
+        let text: String
+        let channel: ResponseChannel
+        let closing: Bool
+    }
+
+    private static let tags: [Tag] = [
+        Tag(text: "<thinking>", channel: .thinking, closing: false),
+        Tag(text: "</thinking>", channel: .thinking, closing: true),
+        Tag(text: "<analysis>", channel: .analysis, closing: false),
+        Tag(text: "</analysis>", channel: .analysis, closing: true),
+        Tag(text: "<commentary>", channel: .commentary, closing: false),
+        Tag(text: "</commentary>", channel: .commentary, closing: true),
+        Tag(text: "<final>", channel: .final, closing: false),
+        Tag(text: "</final>", channel: .final, closing: true),
+    ]
+    private var pending = ""
+    private var channels: [ResponseChannel] = [.final]
+
+    mutating func consume(_ text: String) -> [TextStreamDelta] {
+        self.pending += text
+        var output: [TextStreamDelta] = []
+        while !self.pending.isEmpty {
+            if self.pending.first == "<" {
+                if let tag = Self.tags.first(where: { self.pending.hasPrefix($0.text) }) {
+                    self.pending.removeFirst(tag.text.count)
+                    if tag.closing {
+                        if self.channels.count > 1, self.channels.last == tag.channel {
+                            self.channels.removeLast()
+                        } else {
+                            output.append(.text(tag.text, channel: self.channels.last ?? .final))
+                        }
+                    } else {
+                        self.channels.append(tag.channel)
+                    }
+                    continue
+                }
+                if Self.tags.contains(where: { $0.text.hasPrefix(self.pending) }) {
+                    break
+                }
+                output.append(.text(String(self.pending.removeFirst()), channel: self.channels.last ?? .final))
+            } else if let nextTag = self.pending.firstIndex(of: "<") {
+                output.append(.text(String(self.pending[..<nextTag]), channel: self.channels.last ?? .final))
+                self.pending.removeSubrange(..<nextTag)
+            } else {
+                output.append(.text(self.pending, channel: self.channels.last ?? .final))
+                self.pending = ""
+            }
+        }
+        return output
+    }
+
+    mutating func finish() -> [TextStreamDelta] {
+        defer { self.pending = "" }
+        guard !self.pending.isEmpty else { return [] }
+        return [.text(self.pending, channel: self.channels.last ?? .final)]
     }
 }
 

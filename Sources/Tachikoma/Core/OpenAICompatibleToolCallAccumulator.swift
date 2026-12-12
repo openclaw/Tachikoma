@@ -8,6 +8,12 @@ struct OpenAICompatibleToolCallAccumulator {
         var arguments: String?
     }
 
+    private let appendNameFragments: Bool
+
+    init(appendNameFragments: Bool = false) {
+        self.appendNameFragments = appendNameFragments
+    }
+
     private var calls: [PendingCall] = []
     private var positions: [Int: Int] = [:]
 
@@ -44,10 +50,14 @@ struct OpenAICompatibleToolCallAccumulator {
             self.calls[position].id = id
         }
         if let name = fragment.function?.name, !name.isEmpty {
-            guard self.calls[position].name == nil || self.calls[position].name == name else {
-                throw TachikomaError.apiError("Compatible stream changed a tool-call name")
+            if self.appendNameFragments {
+                self.calls[position].name = (self.calls[position].name ?? "") + name
+            } else {
+                guard self.calls[position].name == nil || self.calls[position].name == name else {
+                    throw TachikomaError.apiError("Compatible stream changed a tool-call name")
+                }
+                self.calls[position].name = name
             }
-            self.calls[position].name = name
         }
         if let arguments = fragment.function?.arguments {
             if self.calls[position].arguments == nil {

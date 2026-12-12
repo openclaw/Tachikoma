@@ -597,6 +597,25 @@ public final class AnthropicProvider: ModelProvider {
         }
     }
 
+    private static func emit(
+        _ outcome: AnthropicSSEOutcome,
+        to continuation: AsyncThrowingStream<TextStreamDelta, Error>.Continuation,
+    )
+        -> AnthropicSSEEmit
+    {
+        for delta in outcome.deltas {
+            continuation.yield(delta)
+        }
+        if let failure = outcome.failure {
+            continuation.finish(throwing: TachikomaError.apiError(failure))
+            return .halt
+        }
+        if outcome.stop {
+            return .stop
+        }
+        return .next
+    }
+
     public func streamText(request: ProviderRequest) async throws -> AsyncThrowingStream<TextStreamDelta, Error> {
         guard !Self.hasStreamingRefusalRisk(model: self.model) else {
             let message = "\(self.model.modelId) streaming is disabled because Anthropic refusals require rollback-aware handling"
@@ -685,224 +704,16 @@ public final class AnthropicProvider: ModelProvider {
 
         return AsyncThrowingStream { continuation in
             let producer = Task {
-                var currentToolCall: (id: String, name: String, partialInput: String)?
-                var accumulatedText = ""
-                var accumulatedReasoning = ""
-                var currentReasoningSignature: String?
-                var currentReasoningType: String?
-                var reasoningSignatureEmitted = false
-                var finishReason: FinishReason?
-
+                var parser = AnthropicSSEParser()
                 do {
-                    for try await line in bytes.lines {
-                        // Skip empty lines
-                        guard !line.isEmpty else { continue }
-
-                        // Process SSE events
-                        if line.hasPrefix("event: ") {
-                            // We'll use the event type in the next data line
+                    lineLoop: for try await line in bytes.lines {
+                        switch Self.emit(parser.consume(line: line), to: continuation) {
+                        case .halt:
+                            return
+                        case .stop:
+                            break lineLoop
+                        case .next:
                             continue
-                        }
-
-                        if line.hasPrefix("data: ") {
-                            let jsonString = String(line.dropFirst(6))
-
-                            // Check for stream end
-                            if jsonString.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
-                                // Yield accumulated text if any
-                                if !accumulatedText.isEmpty {
-                                    continuation.yield(TextStreamDelta.text(accumulatedText))
-                                    accumulatedText = ""
-                                }
-                                if !accumulatedReasoning.isEmpty {
-                                    continuation.yield(TextStreamDelta.reasoning(
-                                        accumulatedReasoning,
-                                        signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
-                                        type: currentReasoningType,
-                                    ))
-                                    accumulatedReasoning = ""
-                                    currentReasoningSignature = nil
-                                    currentReasoningType = nil
-                                    reasoningSignatureEmitted = false
-                                }
-                                continuation.yield(.done(finishReason: finishReason))
-                                break
-                            }
-
-                            guard let data = jsonString.data(using: .utf8) else { continue }
-
-                            do {
-                                let event = try JSONDecoder().decode(AnthropicStreamEvent.self, from: data)
-
-                                switch event.type {
-                                case "message_start":
-                                    // Message is starting
-                                    continue
-
-                                case "content_block_start":
-                                    if let block = event.contentBlock {
-                                        if block.type == "tool_use" {
-                                            // Starting a tool call
-                                            currentToolCall = (
-                                                id: block.id ?? "",
-                                                name: block.name ?? "",
-                                                partialInput: "",
-                                            )
-                                        } else if block.type == "text" {
-                                            // Text block starting
-                                            continue
-                                        } else if block.type == "thinking" || block.type == "redacted_thinking" {
-                                            // Reasoning block starting
-                                            currentReasoningSignature = nil
-                                            currentReasoningType = block.type
-                                            reasoningSignatureEmitted = false
-                                            if block.type == "redacted_thinking", let data = block.data {
-                                                continuation.yield(TextStreamDelta.reasoning(
-                                                    data,
-                                                    type: "redacted_thinking",
-                                                ))
-                                            }
-                                            continue
-                                        }
-                                    }
-
-                                case "content_block_delta":
-                                    if let delta = event.delta {
-                                        if delta.type == "text_delta", let text = delta.text {
-                                            // Accumulate text
-                                            accumulatedText += text
-                                            // Yield text in chunks
-                                            if accumulatedText.count >= 20 {
-                                                continuation.yield(TextStreamDelta.text(accumulatedText))
-                                                accumulatedText = ""
-                                            }
-                                        } else if delta.type == "thinking_delta", let thinking = delta.thinking {
-                                            accumulatedReasoning += thinking
-                                            if accumulatedReasoning.count >= 20 {
-                                                let signatureToSend = reasoningSignatureEmitted ? nil :
-                                                    currentReasoningSignature
-                                                continuation.yield(TextStreamDelta.reasoning(
-                                                    accumulatedReasoning,
-                                                    signature: signatureToSend,
-                                                    type: currentReasoningType,
-                                                ))
-                                                accumulatedReasoning = ""
-                                                if signatureToSend != nil {
-                                                    reasoningSignatureEmitted = true
-                                                }
-                                            }
-                                        } else if
-                                            delta.type == "signature_delta", let signature = delta.signature,
-                                            !signature.isEmpty
-                                        {
-                                            currentReasoningSignature = signature
-                                            if !reasoningSignatureEmitted {
-                                                continuation.yield(TextStreamDelta.reasoning(
-                                                    "",
-                                                    signature: signature,
-                                                    type: currentReasoningType,
-                                                ))
-                                                reasoningSignatureEmitted = true
-                                            }
-                                        } else if
-                                            delta.type == "input_json_delta",
-                                            let partialJson = delta.partialJson
-                                        {
-                                            // Accumulate tool input
-                                            if var toolCall = currentToolCall {
-                                                toolCall.partialInput += partialJson
-                                                currentToolCall = toolCall
-                                            }
-                                        }
-                                    }
-
-                                case "content_block_stop":
-                                    // Yield any remaining text
-                                    if !accumulatedText.isEmpty {
-                                        continuation.yield(TextStreamDelta.text(accumulatedText))
-                                        accumulatedText = ""
-                                    }
-                                    if !accumulatedReasoning.isEmpty {
-                                        continuation.yield(TextStreamDelta.reasoning(
-                                            accumulatedReasoning,
-                                            signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
-                                            type: currentReasoningType,
-                                        ))
-                                        accumulatedReasoning = ""
-                                        currentReasoningSignature = nil
-                                        currentReasoningType = nil
-                                        reasoningSignatureEmitted = false
-                                    }
-
-                                    // Complete tool call if we have one
-                                    if let toolCall = currentToolCall {
-                                        // Parse the complete JSON input
-                                        if
-                                            let inputData = toolCall.partialInput.data(using: .utf8),
-                                            let inputJson = try? JSONSerialization
-                                                .jsonObject(with: inputData) as? [String: Any]
-                                        {
-                                            // Convert to AnyAgentToolValue arguments
-                                            var arguments: [String: AnyAgentToolValue] = [:]
-                                            for (key, value) in inputJson {
-                                                do {
-                                                    arguments[key] = try AnyAgentToolValue.fromJSON(value)
-                                                } catch {
-                                                    print(
-                                                        "[WARNING] Failed to convert tool argument '\(key)': \(error)",
-                                                    )
-                                                }
-                                            }
-
-                                            let agentToolCall = AgentToolCall(
-                                                id: toolCall.id,
-                                                name: toolCall.name,
-                                                arguments: arguments,
-                                            )
-                                            continuation.yield(TextStreamDelta.tool(agentToolCall))
-                                        }
-                                        currentToolCall = nil
-                                    }
-
-                                case "message_delta":
-                                    // Message-level updates (usage, etc.)
-                                    if let stopReason = event.delta?.stopReason {
-                                        finishReason = Self.mapFinishReason(stopReason)
-                                    }
-                                    continue
-
-                                case "message_stop":
-                                    // Yield any final accumulated text
-                                    if !accumulatedText.isEmpty {
-                                        continuation.yield(TextStreamDelta.text(accumulatedText))
-                                        accumulatedText = ""
-                                    }
-                                    if !accumulatedReasoning.isEmpty {
-                                        continuation.yield(TextStreamDelta.reasoning(
-                                            accumulatedReasoning,
-                                            signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
-                                            type: currentReasoningType,
-                                        ))
-                                        accumulatedReasoning = ""
-                                        currentReasoningSignature = nil
-                                        currentReasoningType = nil
-                                        reasoningSignatureEmitted = false
-                                    }
-                                    continuation.yield(.done(finishReason: finishReason))
-
-                                default:
-                                    // Unknown event type, skip
-                                    continue
-                                }
-                            } catch {
-                                // Log parsing error in verbose mode
-                                let config = TachikomaConfiguration.current
-                                if config.verbose {
-                                    print("[WARNING] Failed to parse stream event: \(error)")
-                                    print("Raw JSON: \(jsonString)")
-                                }
-                                continue
-                            }
                         }
                     }
                 } catch {
@@ -910,7 +721,11 @@ public final class AnthropicProvider: ModelProvider {
                     return
                 }
 
-                continuation.finish()
+                if parser.isComplete {
+                    continuation.finish()
+                } else {
+                    continuation.finish(throwing: TachikomaError.apiError("Anthropic stream ended before message_stop"))
+                }
             }
             continuation.onTermination = { _ in producer.cancel() }
         }
@@ -920,116 +735,22 @@ public final class AnthropicProvider: ModelProvider {
         // Linux implementation: Parse the entire response
         return AsyncThrowingStream { continuation in
             let producer = Task {
-                var currentToolCall: (id: String, name: String, partialInput: String)?
-                var accumulatedText = ""
-                var accumulatedReasoning = ""
-                var currentReasoningSignature: String?
-                var currentReasoningType: String?
-                var reasoningSignatureEmitted = false
-                var finishReason: FinishReason?
-
-                do {
-                    for line in lines {
-                        // Skip empty lines
-                        guard !line.isEmpty else { continue }
-
-                        // Process SSE events
-                        if line.hasPrefix("event: ") {
-                            continue
-                        }
-
-                        if line.hasPrefix("data: ") {
-                            let jsonString = String(line.dropFirst(6))
-
-                            // Check for stream end
-                            if jsonString.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
-                                if !accumulatedText.isEmpty {
-                                    continuation.yield(TextStreamDelta.text(accumulatedText))
-                                }
-                                if !accumulatedReasoning.isEmpty {
-                                    continuation.yield(TextStreamDelta.reasoning(
-                                        accumulatedReasoning,
-                                        signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
-                                        type: currentReasoningType,
-                                    ))
-                                }
-                                continuation.yield(.done(finishReason: finishReason))
-                                break
-                            }
-
-                            guard let data = jsonString.data(using: .utf8) else { continue }
-
-                            do {
-                                let event = try JSONDecoder().decode(AnthropicStreamEvent.self, from: data)
-
-                                // Process events similar to macOS implementation
-                                switch event.type {
-                                case "content_block_start":
-                                    if
-                                        let block = event.contentBlock,
-                                        block.type == "thinking" || block.type == "redacted_thinking"
-                                    {
-                                        currentReasoningSignature = nil
-                                        currentReasoningType = block.type
-                                        reasoningSignatureEmitted = false
-                                        if block.type == "redacted_thinking", let data = block.data {
-                                            continuation.yield(TextStreamDelta.reasoning(
-                                                data,
-                                                type: "redacted_thinking",
-                                            ))
-                                        }
-                                    }
-                                case "content_block_delta":
-                                    if let delta = event.delta {
-                                        if
-                                            delta.type == "signature_delta", let signature = delta.signature,
-                                            !signature.isEmpty
-                                        {
-                                            currentReasoningSignature = signature
-                                            if !reasoningSignatureEmitted {
-                                                continuation.yield(TextStreamDelta.reasoning(
-                                                    "",
-                                                    signature: signature,
-                                                    type: currentReasoningType,
-                                                ))
-                                                reasoningSignatureEmitted = true
-                                            }
-                                        } else if let text = delta.text {
-                                            accumulatedText += text
-                                        } else if let thinking = delta.thinking {
-                                            accumulatedReasoning += thinking
-                                        }
-                                    }
-                                case "message_delta":
-                                    if let stopReason = event.delta?.stopReason {
-                                        finishReason = Self.mapFinishReason(stopReason)
-                                    }
-                                case "message_stop":
-                                    if !accumulatedText.isEmpty {
-                                        continuation.yield(TextStreamDelta.text(accumulatedText))
-                                    }
-                                    if !accumulatedReasoning.isEmpty {
-                                        continuation.yield(TextStreamDelta.reasoning(
-                                            accumulatedReasoning,
-                                            signature: reasoningSignatureEmitted ? nil : currentReasoningSignature,
-                                            type: currentReasoningType,
-                                        ))
-                                    }
-                                    continuation.yield(.done(finishReason: finishReason))
-                                default:
-                                    continue
-                                }
-                            } catch {
-                                continue
-                            }
-                        }
+                var parser = AnthropicSSEParser()
+                lineLoop: for line in lines {
+                    switch Self.emit(parser.consume(line: line), to: continuation) {
+                    case .halt:
+                        return
+                    case .stop:
+                        break lineLoop
+                    case .next:
+                        continue
                     }
-                } catch {
-                    continuation.finish(throwing: error)
-                    return
                 }
-
-                continuation.finish()
+                if parser.isComplete {
+                    continuation.finish()
+                } else {
+                    continuation.finish(throwing: TachikomaError.apiError("Anthropic stream ended before message_stop"))
+                }
             }
             continuation.onTermination = { _ in producer.cancel() }
         }

@@ -58,6 +58,28 @@ struct RealtimeSessionCreatedTests {
     }
 
     @Test
+    func `a configured transcription model is sent on session update`() throws {
+        let session = RealtimeSessionConfig(
+            from: SessionConfiguration(inputAudioTranscription: .whisper),
+        )
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any]
+        let transcription = object?["input_audio_transcription"] as? [String: Any]
+        #expect(transcription?["model"] as? String == "whisper-1")
+
+        let omitted = RealtimeSessionConfig(
+            from: SessionConfiguration(inputAudioTranscription: InputAudioTranscription.none),
+        )
+        let omittedObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(omitted)) as? [String: Any]
+        #expect(omittedObject?["input_audio_transcription"] is NSNull)
+        let decoded = try JSONDecoder().decode(RealtimeSessionConfig.self, from: JSONEncoder().encode(omitted))
+        let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
+        #expect(roundTrip?["input_audio_transcription"] is NSNull)
+        let absent = RealtimeSessionConfig(from: SessionConfiguration(inputAudioTranscription: nil))
+        let absentObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(absent)) as? [String: Any]
+        #expect(absentObject?["input_audio_transcription"] == nil)
+    }
+
+    @Test
     func `numeric token limit and known voice are kept`() async throws {
         let payload = Data(
             """

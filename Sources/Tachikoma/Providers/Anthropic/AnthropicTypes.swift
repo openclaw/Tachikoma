@@ -552,12 +552,13 @@ struct AnthropicStreamEvent: Codable {
     let index: Int?
     let contentBlock: AnthropicStreamContentBlock?
     let delta: AnthropicStreamDelta?
-    let usage: AnthropicUsage?
+    let usage: AnthropicStreamUsage?
+    let error: AnthropicErrorResponse.Error?
 
     enum CodingKeys: String, CodingKey {
         case type, message, index
         case contentBlock = "content_block"
-        case delta, usage
+        case delta, usage, error
     }
 }
 
@@ -566,7 +567,17 @@ struct AnthropicStreamMessage: Codable {
     let type: String
     let role: String?
     let model: String?
-    let usage: AnthropicUsage?
+    let usage: AnthropicStreamUsage?
+}
+
+struct AnthropicStreamUsage: Codable {
+    let inputTokens: Int?
+    let outputTokens: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case inputTokens = "input_tokens"
+        case outputTokens = "output_tokens"
+    }
 }
 
 struct AnthropicStreamContentBlock: Codable {
@@ -574,7 +585,7 @@ struct AnthropicStreamContentBlock: Codable {
     let id: String?
     let name: String?
     let text: String?
-    let input: Any?
+    let input: [String: AnyAgentToolValue]?
     let thinking: String?
     let data: String?
     let signature: String?
@@ -593,20 +604,7 @@ struct AnthropicStreamContentBlock: Codable {
         self.data = try? container.decode(String.self, forKey: .data)
         self.signature = try? container.decode(String.self, forKey: .signature)
 
-        // Decode input as generic JSON if present
-        if container.contains(.input) {
-            // Try to decode as Data and convert to JSON object
-            if
-                let data = try? container.decode(Data.self, forKey: .input),
-                let obj = try? JSONSerialization.jsonObject(with: data)
-            {
-                self.input = obj
-            } else {
-                self.input = nil
-            }
-        } else {
-            self.input = nil
-        }
+        self.input = try container.decodeIfPresent([String: AnyAgentToolValue].self, forKey: .input)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -618,10 +616,7 @@ struct AnthropicStreamContentBlock: Codable {
         try container.encodeIfPresent(self.thinking, forKey: .thinking)
         try container.encodeIfPresent(self.data, forKey: .data)
         try container.encodeIfPresent(self.signature, forKey: .signature)
-        if let input {
-            let data = try JSONSerialization.data(withJSONObject: input)
-            try container.encode(data, forKey: .input)
-        }
+        try container.encodeIfPresent(self.input, forKey: .input)
     }
 }
 

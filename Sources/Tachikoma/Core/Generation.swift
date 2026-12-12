@@ -29,250 +29,236 @@ public func generateText(
 ) async throws
     -> GenerateTextResult
 {
+    try await generateTextTrackingHistory(
+        model: model, messages: messages, tools: tools, settings: settings,
+        maxSteps: maxSteps, timeout: timeout, configuration: configuration, sessionId: sessionId,
+    )
+}
+
+/// Agent runtime entry point that preserves completed actions when a later step fails.
+@_spi(AgentRuntime)
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+public func generateTextTrackingHistory(
+    model: LanguageModel,
+    messages: [ModelMessage],
+    tools: [AgentTool]? = nil,
+    settings: GenerationSettings = .default,
+    maxSteps: Int = 1,
+    timeout: TimeInterval? = nil,
+    configuration: TachikomaConfiguration = .current,
+    sessionId: String? = nil,
+    executeLastToolRound: Bool = true,
+    onFailure: (@Sendable ([ModelMessage]) -> Void)? = nil,
+) async throws
+    -> GenerateTextResult
+{
     let resolvedConfiguration = TachikomaConfiguration.resolve(configuration)
     let provider = try resolvedConfiguration.makeProvider(for: model)
 
-    var currentMessages = messages
-    var allSteps: [GenerationStep] = []
-    var totalUsage = Usage(inputTokens: 0, outputTokens: 0)
-    var finalResponseStartIndex = messages.count
+    let history = StreamHistory(messages)
+    do {
+        var currentMessages = messages
+        var allSteps: [GenerationStep] = []
+        var totalUsage = Usage(inputTokens: 0, outputTokens: 0)
+        var finalResponseStartIndex = messages.count
 
-    for stepIndex in 0..<maxSteps {
-        let request = ProviderRequest(
-            messages: currentMessages.sanitizedForProvider(
-                model,
-                provider: provider,
-                configuration: resolvedConfiguration,
-            ),
-            tools: tools,
-            settings: settings,
-        )
+        for stepIndex in 0..<maxSteps {
+            try Task.checkCancellation()
+            let request = ProviderRequest(
+                messages: currentMessages.sanitizedForProvider(
+                    model,
+                    provider: provider,
+                    configuration: resolvedConfiguration,
+                ),
+                tools: tools,
+                settings: settings,
+            )
 
-        let response: ProviderResponse = if let timeout {
-            try await withTimeout(timeout) {
+            let response: ProviderResponse = if let timeout {
+                try await withTimeout(timeout) {
+                    try await provider.generateText(request: request)
+                }
+            } else {
                 try await provider.generateText(request: request)
             }
-        } else {
-            try await provider.generateText(request: request)
-        }
 
-        let isContentFiltered = response.finishReason == .contentFilter
-        let responseText = isContentFiltered ? "" : response.text
-        let responseToolCalls = isContentFiltered ? [] : (response.toolCalls ?? [])
-        let responseReasoning = isContentFiltered ? [] : response.reasoning
-        let responseAssistantMessages = isContentFiltered ? [] : response.assistantMessages
-        // Providers historically may omit a finish reason for valid tool calls.
-        // Explicit non-tool terminal reasons must never trigger or persist side effects.
-        let canExecuteToolCalls = response.finishReason == nil || response.finishReason == .toolCalls
-        let historyAssistantMessages = canExecuteToolCalls
-            ? responseAssistantMessages
-            : responseAssistantMessages.compactMap { message in
-                let safeContent = message.content.filter { part in
-                    if case .toolCall = part {
-                        false
-                    } else {
-                        true
+            let isContentFiltered = response.finishReason == .contentFilter
+            let responseText = isContentFiltered ? "" : response.text
+            let responseToolCalls = isContentFiltered ? [] : (response.toolCalls ?? [])
+            let responseReasoning = isContentFiltered ? [] : response.reasoning
+            let responseAssistantMessages = isContentFiltered ? [] : response.assistantMessages
+            // Providers historically may omit a finish reason for valid tool calls.
+            // Explicit non-tool terminal reasons must never trigger or persist side effects.
+            let canExecuteToolCalls = response.finishReason == nil || response.finishReason == .toolCalls
+            let historyAssistantMessages = canExecuteToolCalls
+                ? responseAssistantMessages
+                : responseAssistantMessages.compactMap { message in
+                    let safeContent = message.content.filter { part in
+                        if case .toolCall = part {
+                            false
+                        } else {
+                            true
+                        }
                     }
+                    guard !safeContent.isEmpty else { return nil }
+                    return ModelMessage(
+                        id: message.id,
+                        role: message.role,
+                        content: safeContent,
+                        timestamp: message.timestamp,
+                        channel: message.channel,
+                        metadata: message.metadata,
+                    )
                 }
-                guard !safeContent.isEmpty else { return nil }
-                return ModelMessage(
-                    id: message.id,
-                    role: message.role,
-                    content: safeContent,
-                    timestamp: message.timestamp,
-                    channel: message.channel,
-                    metadata: message.metadata,
+            let responseMessageStartIndex = currentMessages.count
+            finalResponseStartIndex = responseMessageStartIndex
+            let responseHistoryMessages = model.responseHistoryMessages(
+                nativeMessages: historyAssistantMessages,
+                text: responseText,
+                reasoning: responseReasoning,
+                toolCalls: canExecuteToolCalls ? responseToolCalls : [],
+                provider: provider,
+                configuration: resolvedConfiguration,
+            )
+
+            // Track billable usage with proper session management.
+            if response.isBillable, let usage = response.usage {
+                let actualSessionId = sessionId ?? "generation-\(UUID().uuidString)"
+
+                // Start session if not already started
+                if sessionId == nil {
+                    _ = UsageTracker.shared.startSession(actualSessionId)
+                }
+
+                let operationType: OperationType = tools?.isEmpty == false ? .toolCall : .textGeneration
+                UsageTracker.shared.recordUsage(
+                    sessionId: actualSessionId,
+                    model: model,
+                    usage: usage,
+                    operation: operationType,
+                )
+
+                // Only end session if we created it
+                if sessionId == nil {
+                    _ = UsageTracker.shared.endSession(actualSessionId)
+                }
+            }
+
+            // Update total usage
+            if let usage = response.usage {
+                totalUsage = Usage(
+                    inputTokens: totalUsage.inputTokens + usage.inputTokens,
+                    outputTokens: totalUsage.outputTokens + usage.outputTokens,
+                    cost: usage.cost, // Could combine costs here
                 )
             }
-        let responseMessageStartIndex = currentMessages.count
-        finalResponseStartIndex = responseMessageStartIndex
-        let responseHistoryMessages = model.responseHistoryMessages(
-            nativeMessages: historyAssistantMessages,
-            text: responseText,
-            reasoning: responseReasoning,
-            toolCalls: canExecuteToolCalls ? responseToolCalls : [],
-            provider: provider,
-            configuration: resolvedConfiguration,
-        )
 
-        // Track billable usage with proper session management.
-        if response.isBillable, let usage = response.usage {
-            let actualSessionId = sessionId ?? "generation-\(UUID().uuidString)"
-
-            // Start session if not already started
-            if sessionId == nil {
-                _ = UsageTracker.shared.startSession(actualSessionId)
-            }
-
-            let operationType: OperationType = tools?.isEmpty == false ? .toolCall : .textGeneration
-            UsageTracker.shared.recordUsage(
-                sessionId: actualSessionId,
-                model: model,
-                usage: usage,
-                operation: operationType,
-            )
-
-            // Only end session if we created it
-            if sessionId == nil {
-                _ = UsageTracker.shared.endSession(actualSessionId)
-            }
-        }
-
-        // Update total usage
-        if let usage = response.usage {
-            totalUsage = Usage(
-                inputTokens: totalUsage.inputTokens + usage.inputTokens,
-                outputTokens: totalUsage.outputTokens + usage.outputTokens,
-                cost: usage.cost, // Could combine costs here
-            )
-        }
-
-        // Create step record
-        let step = GenerationStep(
-            stepIndex: stepIndex,
-            text: responseText,
-            toolCalls: responseToolCalls,
-            toolResults: [],
-            usage: response.usage,
-            finishReason: response.finishReason,
-        )
-
-        allSteps.append(step)
-
-        if isContentFiltered {
-            break
-        }
-
-        if !responseHistoryMessages.isEmpty {
-            currentMessages.append(contentsOf: responseHistoryMessages)
-            if responseHistoryMessages.allSatisfy({ $0.channel == .thinking }) {
-                currentMessages.append(ModelMessage(
-                    role: .assistant,
-                    content: [.text("")],
-                    metadata: .init(customData: ["tachikoma.internal.boundary": "reasoning_only"]),
-                ))
-            }
-        }
-
-        if !responseToolCalls.isEmpty, canExecuteToolCalls {
-            // Execute tools
-            var toolResults: [AgentToolResult] = []
-            for toolCall in responseToolCalls {
-                if let tool = tools?.first(where: { $0.name == toolCall.name }) {
-                    let toolResult: AgentToolResult
-                    do {
-                        // Debug: Log tool call details in verbose mode
-                        if
-                            ProcessInfo.processInfo.arguments.contains("--verbose") ||
-                            ProcessInfo.processInfo.arguments.contains("-v")
-                        {
-                            print(
-                                "DEBUG Generation.swift: Executing tool '\(toolCall.name)' with \(toolCall.arguments.count) arguments:",
-                            )
-                            for (key, value) in toolCall.arguments {
-                                print("DEBUG   \(key): \(value)")
-                            }
-                        }
-
-                        // Create execution context with full conversation and model info
-                        let context = ToolExecutionContext(
-                            messages: currentMessages.sanitizedForToolContext(),
-                            model: model,
-                            settings: settings,
-                            sessionId: sessionId ?? "generation-\(UUID().uuidString)",
-                            stepIndex: stepIndex,
-                            metadata: ["toolCallId": toolCall.id],
-                        )
-
-                        // Convert arguments to AgentToolArguments
-                        let toolArguments = AgentToolArguments(toolCall.arguments)
-                        let result = try await tool.execute(toolArguments, context: context)
-                        toolResult = AgentToolResult.success(toolCallId: toolCall.id, result: result)
-                    } catch let failure as AgentToolExecutionFailure {
-                        toolResult = AgentToolResult.error(
-                            toolCallId: toolCall.id,
-                            failure: failure,
-                        )
-                    } catch {
-                        toolResult = AgentToolResult.error(
-                            toolCallId: toolCall.id,
-                            error: error.localizedDescription,
-                        )
-                    }
-                    toolResults.append(toolResult)
-                    currentMessages.append(ModelMessage(
-                        role: .tool,
-                        content: [.toolResult(toolResult)],
-                    ))
-                }
-            }
-
-            // Update step with tool results
-            allSteps[stepIndex] = GenerationStep(
+            // Create step record
+            let step = GenerationStep(
                 stepIndex: stepIndex,
                 text: responseText,
                 toolCalls: responseToolCalls,
-                toolResults: toolResults,
+                toolResults: [],
                 usage: response.usage,
                 finishReason: response.finishReason,
             )
-        } else {
-            // Providers can expose partial calls alongside length or error-like
-            // terminal reasons. Preserve them for diagnostics without executing.
-            break
-        }
-    }
 
-    // Extract final text from last step
-    var finalText = allSteps.last?.text ?? ""
-    let originalFinalText = finalText
-    var finalFinishReason = allSteps.last?.finishReason ?? .other
+            allSteps.append(step)
 
-    // Apply stop conditions if configured
-    if finalFinishReason != .contentFilter, let stopCondition = settings.stopConditions {
-        // Check if we should stop and truncate the text
-        if await stopCondition.shouldStop(text: finalText, delta: nil) {
-            // Truncate text based on the type of stop condition
-            if let stringStop = stopCondition as? StringStopCondition {
-                // For string stop conditions, truncate at the stop string
-                if
-                    let range = finalText.range(
-                        of: stringStop.stopString,
-                        options: stringStop.caseSensitive ? [] : .caseInsensitive,
-                    )
-                {
-                    finalText = String(finalText[..<range.lowerBound])
+            if isContentFiltered {
+                break
+            }
+
+            currentMessages = messagesByAppendingAssistantHistory(
+                messages: currentMessages, history: responseHistoryMessages,
+            )
+
+            if !responseToolCalls.isEmpty, canExecuteToolCalls {
+                if !executeLastToolRound, stepIndex + 1 == maxSteps {
+                    break
                 }
-                finalFinishReason = .stop
-            } else if
-                stopCondition is TokenCountStopCondition ||
-                stopCondition is TimeoutStopCondition
-            {
-                // For token/time limits, the text is already at the right length
-                finalFinishReason = .length
-            } else if let regexStop = stopCondition as? RegexStopCondition {
-                // For regex conditions, truncate at the first match
-                if let matchRange = regexStop.matchLocation(in: finalText) {
-                    finalText = String(finalText[..<matchRange.lowerBound])
-                }
-                finalFinishReason = .stop
+                let execution = try await executeResolvedToolCalls(
+                    responseToolCalls,
+                    tools: tools,
+                    messages: currentMessages,
+                    model: model,
+                    settings: settings,
+                    sessionId: sessionId,
+                    stepIndex: stepIndex,
+                    shouldStop: nil,
+                    onToolResult: nil,
+                ) { history.replace($0) }
+                currentMessages = execution.messages
+                history.replace(currentMessages)
+                allSteps[stepIndex] = GenerationStep(
+                    stepIndex: stepIndex,
+                    text: responseText,
+                    toolCalls: responseToolCalls,
+                    toolResults: execution.results,
+                    usage: response.usage,
+                    finishReason: response.finishReason,
+                )
             } else {
-                // For other conditions, just mark as stopped
-                finalFinishReason = .stop
+                // Providers can expose partial calls alongside length or error-like
+                // terminal reasons. Preserve them for diagnostics without executing.
+                break
             }
         }
-    }
-    let finalMessages = finalText == originalFinalText
-        ? currentMessages
-        : currentMessages.replacingGeneratedAssistantText(after: finalResponseStartIndex, with: finalText)
 
-    return GenerateTextResult(
-        text: finalText,
-        usage: totalUsage,
-        finishReason: finalFinishReason,
-        steps: allSteps,
-        messages: finalMessages,
-    )
+        // Extract final text from last step
+        var finalText = allSteps.last?.text ?? ""
+        let originalFinalText = finalText
+        var finalFinishReason = allSteps.last?.finishReason ?? .other
+
+        // Apply stop conditions if configured
+        if finalFinishReason != .contentFilter, let stopCondition = settings.stopConditions {
+            // Check if we should stop and truncate the text
+            if await stopCondition.shouldStop(text: finalText, delta: nil) {
+                // Truncate text based on the type of stop condition
+                if let stringStop = stopCondition as? StringStopCondition {
+                    // For string stop conditions, truncate at the stop string
+                    if
+                        let range = finalText.range(
+                            of: stringStop.stopString,
+                            options: stringStop.caseSensitive ? [] : .caseInsensitive,
+                        )
+                    {
+                        finalText = String(finalText[..<range.lowerBound])
+                    }
+                    finalFinishReason = .stop
+                } else if
+                    stopCondition is TokenCountStopCondition ||
+                    stopCondition is TimeoutStopCondition
+                {
+                    // For token/time limits, the text is already at the right length
+                    finalFinishReason = .length
+                } else if let regexStop = stopCondition as? RegexStopCondition {
+                    // For regex conditions, truncate at the first match
+                    if let matchRange = regexStop.matchLocation(in: finalText) {
+                        finalText = String(finalText[..<matchRange.lowerBound])
+                    }
+                    finalFinishReason = .stop
+                } else {
+                    // For other conditions, just mark as stopped
+                    finalFinishReason = .stop
+                }
+            }
+        }
+        let finalMessages = finalText == originalFinalText
+            ? currentMessages
+            : currentMessages.replacingGeneratedAssistantText(after: finalResponseStartIndex, with: finalText)
+
+        return GenerateTextResult(
+            text: finalText,
+            usage: totalUsage,
+            finishReason: finalFinishReason,
+            steps: allSteps,
+            messages: finalMessages,
+        )
+    } catch {
+        onFailure?(history.messages)
+        throw error
+    }
 }
 
 /// Stream text generation following the Vercel AI SDK streamText pattern
@@ -338,7 +324,7 @@ public func streamText(
     messages: [ModelMessage],
     tools: [AgentTool]? = nil,
     settings: GenerationSettings = .default,
-    maxSteps _: Int = 1,
+    maxSteps: Int = 1,
     timeout: TimeInterval? = nil,
     configuration: TachikomaConfiguration = .current,
     sessionId: String? = nil,
@@ -365,159 +351,595 @@ public func streamText(
         print("🔵 DEBUG streamText: Provider modelId: \(model.modelId)")
     }
 
-    let request = ProviderRequest(
-        messages: messages.sanitizedForProvider(
-            model,
-            provider: provider,
-            configuration: resolvedConfiguration,
-        ),
-        tools: tools,
-        settings: settings,
-    )
-
-    var stream: AsyncThrowingStream<TextStreamDelta, Error>
-    if let timeout {
-        // Wrap stream with timeout for initial connection
-        if debugEnabled {
-            print("🔵 DEBUG streamText: Calling provider.streamText with timeout and \(request.tools?.count ?? 0) tools")
-        }
-        stream = try await withTimeout(timeout) {
-            try await provider.streamText(request: request)
-        }
-    } else {
-        if debugEnabled {
-            print("🔵 DEBUG streamText: Calling provider.streamText with \(request.tools?.count ?? 0) tools")
-        }
-        stream = try await provider.streamText(request: request)
-    }
+    let history = StreamHistory(messages, stopCondition: settings.stopConditions)
 
     // Use provided session or create a new one for tracking streaming usage
     let actualSessionId = sessionId ?? "streaming-\(UUID().uuidString)"
-    if sessionId == nil {
-        _ = UsageTracker.shared.startSession(actualSessionId)
-    }
 
     // Wrap the stream to track usage when it completes
     let capturedModel = model
     let capturedSessionId = actualSessionId
     let shouldEndSession = sessionId == nil
     let buffersUntilDone = model.buffersTextStreamUntilDone(settings: settings)
-    if !buffersUntilDone, let stopCondition = settings.stopConditions {
-        stream = stream.stopWhen(stopCondition)
-    }
-    let capturedStream = stream
-    let capturedStopCondition = buffersUntilDone ? settings.stopConditions : nil
 
-    let trackedStream = AsyncThrowingStream<TextStreamDelta, Error> { continuation in
-        let forwardingTask = Task {
-            defer {
-                if shouldEndSession {
-                    _ = UsageTracker.shared.endSession(capturedSessionId)
-                }
+    let relay = AsyncThrowingStream<TextStreamDelta, Error> { continuation in
+        history.setStart { [weak history] in
+            guard let history else { continuation.finish()
+                return
             }
-
-            do {
-                let totalInputTokens = 0
-                var totalOutputTokens = 0
-                var bufferedDeltas: [TextStreamDelta] = []
-                var bufferedVisibleText = ""
-                var didReceiveTerminal = false
-                var didTriggerLocalStop = false
-
-                func track(_ delta: TextStreamDelta) {
-                    // Track tokens as they come in (approximate)
-                    if case .textDelta = delta.type, let content = delta.content {
-                        // Rough approximation: ~4 characters per token
-                        totalOutputTokens += max(1, content.count / 4)
+            let forwardingTask = Task {
+                if shouldEndSession {
+                    _ = UsageTracker.shared.startSession(capturedSessionId)
+                }
+                defer {
+                    if shouldEndSession {
+                        _ = UsageTracker.shared.endSession(capturedSessionId)
                     }
                 }
 
-                func yieldAndTrack(_ delta: TextStreamDelta) {
-                    track(delta)
-                    continuation.yield(delta)
-                }
+                do {
+                    var totalInputTokens = 0
+                    var totalOutputTokens = 0
+                    var estimatedRoundOutputTokens = 0
+                    var cumulativeCost: Usage.Cost?
+                    var allRoundsHaveCost = true
+                    var allRoundsReportUsage = true
+                    var bufferedDeltas: [(delta: TextStreamDelta, timeouts: StopTimeoutSnapshot)] = []
+                    var didReceiveTerminal = false
+                    var didTriggerLocalStop = false
+                    var currentMessages = messages
+                    var activeStream: AsyncThrowingStream<TextStreamDelta, Error>
+                    var stepIndex = 0
 
-                if let capturedStopCondition {
-                    await capturedStopCondition.reset()
-                }
-
-                for try await delta in capturedStream {
-                    if buffersUntilDone, delta.type != .done {
-                        if !didTriggerLocalStop {
-                            bufferedDeltas.append(delta)
-                            track(delta)
-                            if
-                                let capturedStopCondition,
-                                case .textDelta = delta.type,
-                                let content = delta.content
-                            {
-                                bufferedVisibleText += content
-                                didTriggerLocalStop = await capturedStopCondition.shouldStop(
-                                    text: bufferedVisibleText,
-                                    delta: content,
-                                )
-                            }
+                    func track(_ delta: TextStreamDelta) {
+                        // Track tokens as they come in (approximate)
+                        if case .textDelta = delta.type, let content = delta.content {
+                            // Rough approximation: ~4 characters per token
+                            estimatedRoundOutputTokens += max(1, content.count / 4)
                         }
-                        continue
                     }
 
-                    if case .done = delta.type {
-                        didReceiveTerminal = true
-                        if buffersUntilDone {
-                            if delta.finishReason == .contentFilter {
-                                bufferedDeltas.removeAll()
-                                yieldAndTrack(delta)
-                            } else {
-                                for bufferedDelta in bufferedDeltas {
-                                    continuation.yield(bufferedDelta)
-                                }
-                                bufferedDeltas.removeAll()
-                                if didTriggerLocalStop {
-                                    yieldAndTrack(TextStreamDelta.done(usage: delta.usage, finishReason: .stop))
-                                } else {
-                                    yieldAndTrack(delta)
-                                }
+                    func yieldAndTrack(_ delta: TextStreamDelta) {
+                        track(delta)
+                        continuation.yield(delta)
+                    }
+
+                    func openProviderStream(
+                        for roundMessages: [ModelMessage],
+                    ) async throws
+                        -> AsyncThrowingStream<TextStreamDelta, Error>
+                    {
+                        try Task.checkCancellation()
+                        let providerRequest = ProviderRequest(
+                            messages: roundMessages.sanitizedForProvider(
+                                capturedModel,
+                                provider: provider,
+                                configuration: resolvedConfiguration,
+                            ),
+                            tools: tools,
+                            settings: settings,
+                        )
+                        return if let timeout {
+                            try await withTimeout(timeout) {
+                                try await provider.streamText(request: providerRequest)
                             }
                         } else {
-                            yieldAndTrack(delta)
+                            try await provider.streamText(request: providerRequest)
                         }
-                    } else {
-                        yieldAndTrack(delta)
                     }
 
-                    if case .done = delta.type {
-                        // Record final usage (this is approximate for streaming)
-                        let usage = Usage(
-                            inputTokens: totalInputTokens,
-                            outputTokens: totalOutputTokens,
-                        )
+                    await history.stopConditions.start()
+                    activeStream = try await openProviderStream(for: currentMessages)
+                    while true {
+                        estimatedRoundOutputTokens = 0
+                        var stepToolCalls: [AgentToolCall] = []
+                        var stepTranscript = StreamedRoundTranscript()
+                        var shouldStartNextStep = false
 
-                        UsageTracker.shared.recordUsage(
-                            sessionId: capturedSessionId,
+                        func record(_ delta: TextStreamDelta) {
+                            if delta.type == .textDelta, let content = delta.content {
+                                stepTranscript.appendText(content, channel: delta.channel)
+                            } else if delta.type == .toolCall, let call = delta.toolCall {
+                                stepToolCalls.append(call)
+                                stepTranscript.appendTool(call)
+                            } else if delta.type == .reasoning {
+                                stepTranscript.appendReasoning(delta)
+                            }
+                        }
+
+                        for try await incomingDelta in activeStream {
+                            var delta = incomingDelta
+                            if delta.type != .done {
+                                track(delta)
+                                if buffersUntilDone {
+                                    let timeouts = await history.stopConditions.captureTimeouts()
+                                    bufferedDeltas.append((delta, timeouts))
+                                    continue
+                                }
+                                record(delta)
+                                let processed = await history.stopConditions.process(delta)
+                                if let output = processed.output {
+                                    continuation.yield(output)
+                                }
+                                guard processed.stopped else { continue }
+                                didTriggerLocalStop = true
+                                delta = .done(finishReason: .stop)
+                            } else if buffersUntilDone {
+                                if delta.finishReason != .contentFilter {
+                                    for bufferedDelta in bufferedDeltas {
+                                        record(bufferedDelta.delta)
+                                        let processed = await history.stopConditions.process(
+                                            bufferedDelta.delta, timeouts: bufferedDelta.timeouts,
+                                        )
+                                        if let output = processed.output {
+                                            continuation.yield(output)
+                                        }
+                                        if processed.stopped {
+                                            didTriggerLocalStop = true
+                                            break
+                                        }
+                                    }
+                                }
+                                bufferedDeltas.removeAll()
+                            }
+
+                            if case .done = delta.type {
+                                allRoundsReportUsage = allRoundsReportUsage && delta.usage != nil
+                                let roundUsage = delta.usage ?? Usage(
+                                    inputTokens: 0,
+                                    outputTokens: estimatedRoundOutputTokens,
+                                )
+                                totalInputTokens += roundUsage.inputTokens
+                                totalOutputTokens += roundUsage.outputTokens
+                                if allRoundsHaveCost, let cost = roundUsage.cost {
+                                    cumulativeCost = Usage.Cost(
+                                        input: (cumulativeCost?.input ?? 0) + cost.input,
+                                        output: (cumulativeCost?.output ?? 0) + cost.output,
+                                    )
+                                } else {
+                                    allRoundsHaveCost = false
+                                    cumulativeCost = nil
+                                }
+                                UsageTracker.shared.recordUsage(
+                                    sessionId: capturedSessionId,
+                                    model: capturedModel,
+                                    usage: roundUsage,
+                                    operation: .textStreaming,
+                                )
+                                let completedDelta = TextStreamDelta.done(
+                                    usage: allRoundsReportUsage ? Usage(
+                                        inputTokens: totalInputTokens,
+                                        outputTokens: totalOutputTokens,
+                                        cost: cumulativeCost,
+                                    ) : nil,
+                                    finishReason: delta.finishReason,
+                                )
+                                // Keep this terminal event private when another tool round is going to run.
+                                let allowsToolRound = delta.finishReason == nil || delta.finishReason == .toolCalls
+                                if
+                                    stepIndex + 1 < maxSteps, allowsToolRound, !didTriggerLocalStop,
+                                    streamHasToolCallsToResolve(stepToolCalls, tools: tools)
+                                {
+                                    didTriggerLocalStop = await history.stopConditions.shouldStopBeforeDispatch()
+                                    if !didTriggerLocalStop {
+                                        shouldStartNextStep = true
+                                        break
+                                    }
+                                }
+                                didReceiveTerminal = true
+                                if delta.finishReason != .contentFilter {
+                                    currentMessages = messagesByAppendingAssistantHistory(
+                                        messages: currentMessages,
+                                        history: stepTranscript.messages(
+                                            model: capturedModel, provider: provider,
+                                            configuration: resolvedConfiguration,
+                                            includeTools: false,
+                                        ),
+                                    )
+                                }
+                                history.replace(currentMessages)
+                                let terminal = didTriggerLocalStop && delta.finishReason != .contentFilter
+                                    ? TextStreamDelta.done(usage: completedDelta.usage, finishReason: .stop)
+                                    : completedDelta
+                                if let output = await history.stopConditions.process(terminal).output {
+                                    yieldAndTrack(output)
+                                }
+                                break
+                            } else {
+                                yieldAndTrack(delta)
+                            }
+                        }
+
+                        try Task.checkCancellation()
+                        guard shouldStartNextStep else {
+                            if buffersUntilDone || stepIndex > 0, !didReceiveTerminal {
+                                throw TachikomaError.apiError(
+                                    "Stream ended before provider completion status was received",
+                                )
+                            }
+                            if !didReceiveTerminal {
+                                currentMessages = messagesByAppendingAssistantHistory(
+                                    messages: currentMessages,
+                                    history: stepTranscript.messages(
+                                        model: capturedModel, provider: provider, configuration: resolvedConfiguration,
+                                        includeTools: false,
+                                    ),
+                                )
+                                history.replace(currentMessages)
+                            }
+                            break
+                        }
+
+                        let roundMessages = messagesByAppendingStreamedToolRound(
+                            messages: currentMessages,
+                            nativeMessages: stepTranscript.messages(
+                                model: capturedModel,
+                                provider: provider,
+                                configuration: resolvedConfiguration,
+                            ),
+                            text: "",
+                            reasoning: [],
+                            toolCalls: stepToolCalls,
                             model: capturedModel,
-                            usage: usage,
-                            operation: .textStreaming,
+                            provider: provider,
+                            configuration: resolvedConfiguration,
                         )
+                        try Task.checkCancellation()
+                        let execution = try await executeResolvedToolCalls(
+                            stepToolCalls,
+                            tools: tools,
+                            messages: roundMessages,
+                            model: capturedModel,
+                            settings: settings,
+                            sessionId: capturedSessionId,
+                            stepIndex: stepIndex,
+                            shouldStop: { await history.stopConditions.shouldStopBeforeDispatch() },
+                            onToolResult: { result, completed in
+                                history.replace(completed)
+                                if let output = await history.stopConditions.process(
+                                    TextStreamDelta(type: .toolResult, toolResult: result),
+                                ).output {
+                                    continuation.yield(output)
+                                }
+                            },
+                            onCancellation: { completed in history.replace(completed) },
+                        )
+                        guard !execution.results.isEmpty else {
+                            throw TachikomaError.apiError("Stream tool round did not execute a tool")
+                        }
+                        currentMessages = execution.messages
+                        history.replace(currentMessages)
+                        let shouldStopAfterTools = await history.stopConditions.shouldStopBeforeDispatch()
+                        if execution.didStop || shouldStopAfterTools {
+                            let usage = allRoundsReportUsage ? Usage(
+                                inputTokens: totalInputTokens,
+                                outputTokens: totalOutputTokens,
+                                cost: cumulativeCost,
+                            ) : nil
+                            if let output = await history.stopConditions.process(
+                                TextStreamDelta.done(usage: usage, finishReason: .stop),
+                            ).output {
+                                continuation.yield(output)
+                            }
+                            break
+                        }
+                        stepIndex += 1
+                        activeStream = try await openProviderStream(for: currentMessages)
                     }
-                }
 
-                if buffersUntilDone, !didReceiveTerminal {
-                    throw TachikomaError.apiError("Stream ended before provider completion status was received")
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-
-                continuation.finish()
-            } catch {
-                continuation.finish(throwing: error)
             }
+            history.setCompletion(forwardingTask)
+            continuation.onTermination = { _ in forwardingTask.cancel() }
         }
-        continuation.onTermination = { _ in forwardingTask.cancel() }
     }
+    let trackedStream = lazyTextStream(next: {
+        guard history.start() else { return nil }
+        var iterator = relay.makeAsyncIterator()
+        return try await iterator.next()
+    }, cancel: { history.cancel() })
 
     return StreamTextResult(
         stream: trackedStream,
         model: model,
         settings: settings,
+        history: history,
     )
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private struct ResolvedToolExecution: Sendable {
+    var results: [AgentToolResult]
+    var messages: [ModelMessage]
+    var didStop = false
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func executeResolvedToolCalls(
+    _ toolCalls: [AgentToolCall],
+    tools: [AgentTool]?,
+    messages: [ModelMessage],
+    model: LanguageModel,
+    settings: GenerationSettings,
+    sessionId: String?,
+    stepIndex: Int,
+    shouldStop: (@Sendable () async -> Bool)? = nil,
+    onToolResult: (@Sendable (AgentToolResult, [ModelMessage]) async -> Void)? = nil,
+    onCancellation: (@Sendable ([ModelMessage]) async -> Void)? = nil,
+) async throws
+    -> ResolvedToolExecution
+{
+    var updatedMessages = messages
+    var results: [AgentToolResult] = []
+    do {
+        for toolCall in toolCalls {
+            try Task.checkCancellation()
+            if await shouldStop?() == true {
+                for pending in toolCalls where !results.contains(where: { $0.toolCallId == pending.id }) {
+                    let result = AgentToolResult.error(
+                        toolCallId: pending.id,
+                        error: "Generation stopped before this tool call ran",
+                    )
+                    results.append(result)
+                    updatedMessages.append(ModelMessage(role: .tool, content: [.toolResult(result)]))
+                    await onToolResult?(result, updatedMessages)
+                }
+                return ResolvedToolExecution(results: results, messages: updatedMessages, didStop: true)
+            }
+            let matches = (tools ?? []).filter { tool in
+                tool.name == toolCall.name &&
+                    (toolCall.namespace == nil || tool.namespace == toolCall.namespace) &&
+                    (toolCall.recipient == nil || tool.recipient == toolCall.recipient)
+            }
+            guard matches.count == 1, let tool = matches.first else {
+                let reason = matches.isEmpty ? "Unknown tool" : "Ambiguous tool"
+                let result = AgentToolResult.error(toolCallId: toolCall.id, error: "\(reason): \(toolCall.name)")
+                results.append(result)
+                updatedMessages.append(ModelMessage(role: .tool, content: [.toolResult(result)]))
+                await onToolResult?(result, updatedMessages)
+                continue
+            }
+            let toolResult: AgentToolResult
+            do {
+                // Debug: Log tool call details in verbose mode
+                if
+                    ProcessInfo.processInfo.arguments.contains("--verbose") ||
+                    ProcessInfo.processInfo.arguments.contains("-v")
+                {
+                    print(
+                        "DEBUG Generation.swift: Executing tool '\(toolCall.name)' with \(toolCall.arguments.count) arguments",
+                    )
+                }
+
+                let context = ToolExecutionContext(
+                    messages: updatedMessages.sanitizedForToolContext(),
+                    model: model,
+                    settings: settings,
+                    sessionId: sessionId ?? "generation-\(UUID().uuidString)",
+                    stepIndex: stepIndex,
+                    metadata: ["toolCallId": toolCall.id],
+                )
+                let toolArguments = AgentToolArguments(toolCall.arguments)
+                try Task.checkCancellation()
+                let result = try await tool.execute(toolArguments, context: context)
+                toolResult = AgentToolResult.success(toolCallId: toolCall.id, result: result)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let failure as AgentToolExecutionFailure {
+                toolResult = AgentToolResult.error(toolCallId: toolCall.id, failure: failure)
+            } catch {
+                toolResult = AgentToolResult.error(
+                    toolCallId: toolCall.id,
+                    error: error.localizedDescription,
+                )
+            }
+            results.append(toolResult)
+            updatedMessages.append(ModelMessage(role: .tool, content: [.toolResult(toolResult)]))
+            await onToolResult?(toolResult, updatedMessages)
+        }
+        try Task.checkCancellation()
+    } catch is CancellationError {
+        for call in toolCalls where !results.contains(where: { $0.toolCallId == call.id }) {
+            let result = AgentToolResult.error(
+                toolCallId: call.id,
+                error: "Tool execution cancelled; this call may not have completed",
+            )
+            updatedMessages.append(ModelMessage(role: .tool, content: [.toolResult(result)]))
+            await onToolResult?(result, updatedMessages)
+        }
+        await onCancellation?(updatedMessages)
+        throw CancellationError()
+    }
+    return ResolvedToolExecution(results: results, messages: updatedMessages)
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func streamHasToolCallsToResolve(_ toolCalls: [AgentToolCall], tools: [AgentTool]?) -> Bool {
+    guard let tools, !tools.isEmpty else { return false }
+    return !toolCalls.isEmpty
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private struct StreamedRoundTranscript {
+    private enum Item {
+        case thinking(ProviderReasoningBlock)
+        case structured(ModelMessage.ContentPart.ReasoningContent)
+        case text(String, ResponseChannel?)
+        case tool(AgentToolCall)
+    }
+
+    private var items: [Item] = []
+
+    mutating func appendText(_ text: String, channel: ResponseChannel?) {
+        guard !text.isEmpty else { return }
+        if case let .text(existing, existingChannel) = self.items.last, existingChannel == channel {
+            self.items[self.items.count - 1] = .text(existing + text, channel)
+        } else {
+            self.items.append(.text(text, channel))
+        }
+    }
+
+    mutating func appendTool(_ call: AgentToolCall) {
+        self.items.append(.tool(call))
+    }
+
+    mutating func appendReasoning(_ delta: TextStreamDelta) {
+        guard delta.type == .reasoning else { return }
+        if let structured = delta.reasoningContent {
+            self.items.append(.structured(structured))
+            return
+        }
+        let fragment = delta.content ?? ""
+        let type = delta.reasoningType ?? "thinking"
+        let signature = delta.reasoningSignature
+        guard !fragment.isEmpty || signature != nil else { return }
+        if type == "redacted_thinking" {
+            self.items.append(.thinking(ProviderReasoningBlock(
+                text: fragment,
+                signature: signature,
+                type: type,
+            )))
+            return
+        }
+        if case let .thinking(existing) = self.items.last, existing.type == type {
+            let previousBlockIsComplete = existing.signature != nil
+            let continuesOpenBlock = !previousBlockIsComplete || signature == existing.signature
+            if continuesOpenBlock {
+                self.items[self.items.count - 1] = .thinking(ProviderReasoningBlock(
+                    text: existing.text + fragment,
+                    signature: signature ?? existing.signature,
+                    type: type,
+                    rawJSON: existing.rawJSON,
+                ))
+                return
+            }
+        }
+        self.items.append(.thinking(ProviderReasoningBlock(
+            text: fragment,
+            signature: signature,
+            type: type,
+        )))
+    }
+
+    func messages(
+        model: LanguageModel,
+        provider: any ModelProvider,
+        configuration: TachikomaConfiguration,
+        includeTools: Bool = true,
+    )
+        -> [ModelMessage]
+    {
+        var messages: [ModelMessage] = []
+        var assistantParts: [ModelMessage.ContentPart] = []
+        var assistantChannel: ResponseChannel?
+
+        func flushAssistant() {
+            guard !assistantParts.isEmpty else { return }
+            messages.append(ModelMessage(role: .assistant, content: assistantParts, channel: assistantChannel))
+            assistantParts.removeAll(keepingCapacity: true)
+            assistantChannel = nil
+        }
+
+        let historyItems: [Item]
+        if includeTools {
+            historyItems = self.items
+        } else {
+            // Native reasoning needs a following retained output item to remain replayable.
+            var hasFollowingText = false
+            historyItems = Array(self.items.reversed().filter { item in
+                switch item {
+                case .tool:
+                    return false
+                case let .text(text, _):
+                    hasFollowingText = hasFollowingText || !text.isEmpty
+                    return true
+                case .structured:
+                    return hasFollowingText
+                case .thinking:
+                    return true
+                }
+            }.reversed())
+        }
+
+        for item in historyItems {
+            switch item {
+            case let .thinking(block):
+                flushAssistant()
+                messages.append(ModelMessage(
+                    role: .assistant,
+                    content: [.text(block.text)],
+                    channel: .thinking,
+                    metadata: .init(customData: model.anthropicThinkingMetadata(
+                        for: block,
+                        provider: provider,
+                        configuration: configuration,
+                    )),
+                ))
+            case let .structured(reasoning):
+                if assistantChannel != nil {
+                    flushAssistant()
+                }
+                assistantParts.append(.reasoning(reasoning))
+            case let .text(text, channel):
+                if assistantChannel != channel {
+                    flushAssistant()
+                }
+                assistantChannel = channel
+                assistantParts.append(.text(text))
+            case let .tool(call):
+                if assistantChannel != nil {
+                    flushAssistant()
+                }
+                if includeTools {
+                    assistantParts.append(.toolCall(call))
+                }
+            }
+        }
+        flushAssistant()
+        return messages
+    }
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func messagesByAppendingStreamedToolRound(
+    messages: [ModelMessage],
+    nativeMessages: [ModelMessage] = [],
+    text: String,
+    reasoning: [ProviderReasoningBlock],
+    toolCalls: [AgentToolCall],
+    model: LanguageModel,
+    provider: any ModelProvider,
+    configuration: TachikomaConfiguration,
+)
+    -> [ModelMessage]
+{
+    let history = model.responseHistoryMessages(
+        nativeMessages: nativeMessages,
+        text: text,
+        reasoning: reasoning,
+        toolCalls: toolCalls,
+        provider: provider,
+        configuration: configuration,
+    )
+    return messagesByAppendingAssistantHistory(messages: messages, history: history)
+}
+
+@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
+private func messagesByAppendingAssistantHistory(messages: [ModelMessage], history: [ModelMessage]) -> [ModelMessage] {
+    var updated = messages
+    guard !history.isEmpty else { return updated }
+    updated.append(contentsOf: history)
+    if history.last?.channel == .thinking {
+        updated.append(ModelMessage(
+            role: .assistant,
+            content: [.text("")],
+            metadata: .init(customData: ["tachikoma.internal.boundary": "reasoning_only"]),
+        ))
+    }
+    return updated
 }
 
 /// Generate structured objects using AI following the generateObject pattern
@@ -1334,7 +1756,7 @@ extension LanguageModel {
         }
     }
 
-    private func anthropicThinkingMetadata(
+    fileprivate func anthropicThinkingMetadata(
         for reasoning: ProviderReasoningBlock,
         provider: any ModelProvider,
         configuration: TachikomaConfiguration,
@@ -1433,15 +1855,36 @@ extension LanguageModel {
 @discardableResult
 public func generate(
     _ prompt: String,
-    using _: Model? = nil,
-    system _: String? = nil,
-    tools _: [AgentTool]? = nil,
-    timeout _: TimeInterval? = nil,
+    using model: Model? = nil,
+    system: String? = nil,
+    tools: [AgentTool]? = nil,
+    timeout: TimeInterval? = nil,
 ) async throws
     -> String
 {
-    // For now, just return a mock response since we don't have provider implementations
-    "Mock response for prompt: \(prompt)"
+    var messages: [ModelMessage] = []
+    if let system {
+        messages.append(.system(system))
+    }
+    messages.append(.user(prompt))
+    let maxSteps = tools?.isEmpty == false ? 5 : 1
+    let result = try await generateTextTrackingHistory(
+        model: model ?? .default,
+        messages: messages,
+        tools: tools,
+        maxSteps: maxSteps,
+        timeout: timeout,
+        executeLastToolRound: false,
+    )
+    if
+        result.steps.count == maxSteps, let last = result.steps.last,
+        !last.toolCalls.isEmpty, last.finishReason == nil || last.finishReason == .toolCalls
+    {
+        throw TachikomaError.toolCallFailed(
+            "Tool round limit of \(maxSteps) reached before a final answer; completed tools may have changed state",
+        )
+    }
+    return result.text
 }
 
 /// Simple text generation from a prompt (convenience wrapper) - with LanguageModel enum

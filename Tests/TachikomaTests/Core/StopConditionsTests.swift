@@ -67,6 +67,22 @@ struct StopConditionsTests {
         #expect(await condition.shouldStop(text: "", delta: "Final text") == true)
     }
 
+    @Test
+    func `dispatch checks preserve incremental token counts`() async {
+        let condition = TokenCountStopCondition(maxTokens: 3)
+        #expect(await condition.shouldStop(text: "a", delta: "a") == false)
+        #expect(await condition.shouldStop(text: "ab", delta: "b") == false)
+        #expect(await condition.shouldStopBeforeDispatch(text: "ab") == false)
+        #expect(await condition.shouldStop(text: "abc", delta: "c") == true)
+    }
+
+    @Test
+    func `full text token checks do not retain a previous response`() async {
+        let condition = TokenCountStopCondition(maxTokens: 3)
+        #expect(await condition.shouldStop(text: "a long first response", delta: nil))
+        #expect(await condition.shouldStop(text: "hi", delta: nil) == false)
+    }
+
     // MARK: - Timeout Stop Condition Tests
 
     @Test

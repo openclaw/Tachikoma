@@ -213,16 +213,14 @@ public final class OllamaProvider: ModelProvider {
         }
 
         let text = ollamaResponse.message.content
-
-        // Ollama doesn't provide detailed token usage, estimate based on content
-        let usage = Usage(
-            inputTokens: request.messages.map { $0.content.compactMap { part in
-                if case let .text(text) = part {
-                    return text
-                }
-                return nil
-            }.joined().count / 4 }.reduce(0, +),
-            outputTokens: text.count / 4,
+        let usage = Self.ollamaUsage(
+            promptEvalCount: ollamaResponse.promptEvalCount,
+            evalCount: ollamaResponse.evalCount,
+            estimatedInputTokens: Self.estimatedInputTokens(for: request.messages),
+            outputCharacters: Self.outputCharacterCount(
+                content: text,
+                thinking: ollamaResponse.message.thinking,
+            ),
         )
 
         // Handle tool calls - Ollama might return them in different formats
@@ -316,7 +314,10 @@ public final class OllamaProvider: ModelProvider {
         let encoder = JSONEncoder()
         urlRequest.httpBody = try encoder.encode(ollamaRequest)
 
-        return Self.ollamaStream(lines: self.ollamaResponseLines(for: urlRequest))
+        return Self.ollamaStream(
+            lines: self.ollamaResponseLines(for: urlRequest),
+            estimatedInputTokens: Self.estimatedInputTokens(for: request.messages),
+        )
     }
 
     // MARK: - Helper Methods
@@ -324,6 +325,7 @@ public final class OllamaProvider: ModelProvider {
     private struct OllamaStreamState {
         var sawToolCall = false
         var sawDone = false
+        var outputCharacters = 0
     }
 
     static func resolvedBaseURL(configuration: TachikomaConfiguration) -> String {
@@ -579,7 +581,10 @@ public final class OllamaProvider: ModelProvider {
         return line
     }
 
-    private static func ollamaStream<Lines: AsyncSequence & Sendable>(lines: Lines)
+    private static func ollamaStream<Lines: AsyncSequence & Sendable>(
+        lines: Lines,
+        estimatedInputTokens: Int,
+    )
         -> AsyncThrowingStream<TextStreamDelta, Error>
         where Lines.Element == String
     {
@@ -588,7 +593,12 @@ public final class OllamaProvider: ModelProvider {
                 do {
                     var state = OllamaStreamState()
                     for try await line in lines {
-                        try Self.processOllamaStreamLine(line, state: &state, continuation: continuation)
+                        try Self.processOllamaStreamLine(
+                            line,
+                            state: &state,
+                            estimatedInputTokens: estimatedInputTokens,
+                            continuation: continuation,
+                        )
                         if state.sawDone {
                             continuation.finish()
                             return
@@ -607,6 +617,7 @@ public final class OllamaProvider: ModelProvider {
     private static func processOllamaStreamLine(
         _ line: String,
         state: inout OllamaStreamState,
+        estimatedInputTokens: Int,
         continuation: AsyncThrowingStream<TextStreamDelta, Error>.Continuation,
     ) throws {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -630,9 +641,11 @@ public final class OllamaProvider: ModelProvider {
         }
 
         if let thinking = chunk.message.thinking, !thinking.isEmpty {
+            state.outputCharacters += thinking.count
             continuation.yield(.reasoning(thinking, type: "ollama_thinking"))
         }
         if let content = chunk.message.content, !content.isEmpty {
+            state.outputCharacters += content.count
             continuation.yield(.text(content))
         }
 
@@ -643,12 +656,50 @@ public final class OllamaProvider: ModelProvider {
 
         if chunk.done {
             state.sawDone = true
-            continuation.yield(.done(finishReason: Self.mapFinishReason(
-                done: true,
-                doneReason: chunk.doneReason,
-                hasToolCalls: state.sawToolCall,
-            )))
+            continuation.yield(.done(
+                usage: Self.ollamaUsage(
+                    promptEvalCount: chunk.promptEvalCount,
+                    evalCount: chunk.evalCount,
+                    estimatedInputTokens: estimatedInputTokens,
+                    outputCharacters: state.outputCharacters,
+                ),
+                finishReason: Self.mapFinishReason(
+                    done: true,
+                    doneReason: chunk.doneReason,
+                    hasToolCalls: state.sawToolCall,
+                ),
+            ))
         }
+    }
+
+    /// eval_count includes thinking tokens. Estimate from characters only when a count is absent.
+    private static func ollamaUsage(
+        promptEvalCount: Int?,
+        evalCount: Int?,
+        estimatedInputTokens: Int,
+        outputCharacters: Int,
+    )
+        -> Usage
+    {
+        Usage(
+            inputTokens: promptEvalCount ?? estimatedInputTokens,
+            outputTokens: evalCount ?? (outputCharacters / 4),
+        )
+    }
+
+    private static func estimatedInputTokens(for messages: [ModelMessage]) -> Int {
+        messages.map { message in
+            message.content.compactMap { part in
+                if case let .text(text) = part {
+                    return text
+                }
+                return nil
+            }.joined().count / 4
+        }.reduce(0, +)
+    }
+
+    private static func outputCharacterCount(content: String, thinking: String?) -> Int {
+        content.count + (thinking?.count ?? 0)
     }
 
     static func mapFinishReason(done: Bool, doneReason: String?, hasToolCalls: Bool) -> FinishReason {

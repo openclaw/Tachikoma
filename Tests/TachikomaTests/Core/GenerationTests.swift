@@ -1415,12 +1415,13 @@ struct GenerationTests {
             ]),
         )
 
-        _ = try await streamText(
+        let result = try await streamText(
             model: .openai(.gpt55),
             messages: [.user("hi"), thinking, .assistant("visible")],
             configuration: config,
         )
 
+        for try await _ in result.stream {}
         let messages = try #require(seenMessages.messages)
         #expect(messages.count == 2)
         #expect(messages.allSatisfy { $0.channel != .thinking })
@@ -1442,12 +1443,13 @@ struct GenerationTests {
             metadata: .init(customData: ["anthropic.thinking.signature": "sig"]),
         )
 
-        _ = try await streamText(
+        let result = try await streamText(
             model: .openai(.gpt55),
             messages: [.user("hi"), thinking, .assistant("visible")],
             configuration: config,
         )
 
+        for try await _ in result.stream {}
         let messages = try #require(seenMessages.messages)
         #expect(messages.count == 2)
         #expect(messages.allSatisfy { $0.channel != .thinking })
