@@ -93,7 +93,11 @@ struct GPT6ModelTests {
     ])
     func `standard pricing`(model: LanguageModel.OpenAI, input: Double, output: Double) {
         let calculator = ModelCostCalculator()
-        for selection in [LanguageModel.openai(model), .openai(.custom(model.modelId))] {
+        for selection in [
+            LanguageModel.openai(model),
+            .openai(.custom(model.modelId)),
+            .openai(.custom("openai/\(model.modelId)")),
+        ] {
             let short = calculator.calculateCost(for: selection, usage: Usage(inputTokens: 272_000, outputTokens: 1000))
             #expect(abs(short.input - 0.272 * input) < 0.000001)
             #expect(abs(short.output - 0.001 * output) < 0.000001)
