@@ -435,6 +435,8 @@ public func streamText(
                         var stepToolCalls: [AgentToolCall] = []
                         var stepTranscript = StreamedRoundTranscript()
                         var shouldStartNextStep = false
+                        var didReceiveRoundTerminal = false
+                        var pendingTerminal: TextStreamDelta?
 
                         func record(_ delta: TextStreamDelta) {
                             if delta.type == .textDelta, let content = delta.content {
@@ -448,6 +450,10 @@ public func streamText(
                         }
 
                         for try await incomingDelta in activeStream {
+                            guard !didReceiveRoundTerminal else {
+                                throw TachikomaError
+                                    .apiError("Provider stream emitted an event after its terminal event")
+                            }
                             var delta = incomingDelta
                             if delta.type != .done {
                                 track(delta)
@@ -484,6 +490,7 @@ public func streamText(
                             }
 
                             if case .done = delta.type {
+                                didReceiveRoundTerminal = true
                                 allRoundsReportUsage = allRoundsReportUsage && delta.usage != nil
                                 let roundUsage = delta.usage ?? Usage(
                                     inputTokens: 0,
@@ -523,7 +530,7 @@ public func streamText(
                                     didTriggerLocalStop = await history.stopConditions.shouldStopBeforeDispatch()
                                     if !didTriggerLocalStop {
                                         shouldStartNextStep = true
-                                        break
+                                        continue
                                     }
                                 }
                                 didReceiveTerminal = true
@@ -541,16 +548,25 @@ public func streamText(
                                 let terminal = didTriggerLocalStop && delta.finishReason != .contentFilter
                                     ? TextStreamDelta.done(usage: completedDelta.usage, finishReason: .stop)
                                     : completedDelta
-                                if let output = await history.stopConditions.process(terminal).output {
-                                    yieldAndTrack(output)
+                                if didTriggerLocalStop {
+                                    if let output = await history.stopConditions.process(terminal).output {
+                                        yieldAndTrack(output)
+                                    }
+                                    break
                                 }
-                                break
+                                pendingTerminal = terminal
                             } else {
                                 yieldAndTrack(delta)
                             }
                         }
 
                         try Task.checkCancellation()
+                        if
+                            let pendingTerminal,
+                            let output = await history.stopConditions.process(pendingTerminal).output
+                        {
+                            yieldAndTrack(output)
+                        }
                         guard shouldStartNextStep else {
                             if buffersUntilDone || stepIndex > 0, !didReceiveTerminal {
                                 throw TachikomaError.apiError(

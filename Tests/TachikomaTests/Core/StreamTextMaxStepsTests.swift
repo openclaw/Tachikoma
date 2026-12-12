@@ -5,6 +5,43 @@ import Testing
 @testable import Tachikoma
 
 struct StreamTextMaxStepsTests {
+    @Test(arguments: [false, true])
+    func `provider events after a terminal event fail before tool dispatch`(toolRound: Bool) async throws {
+        let counter = ToolExecutionCounter()
+        let call = AgentToolCall(id: "first", name: "lookup", arguments: [:])
+        let late = AgentToolCall(id: "late", name: "lookup", arguments: [:])
+        let provider = ScriptedStreamProvider(scripts: [
+            [
+                toolRound ? .tool(call) : .text("visible"),
+                .done(finishReason: toolRound ? .toolCalls : .stop),
+                .tool(late),
+            ],
+            [.text("follow-up"), .done(finishReason: .stop)],
+        ])
+        let tool = AgentTool(name: "lookup", description: "action", parameters: AgentToolParameters()) { _ in
+            counter.increment()
+            return AnyAgentToolValue(string: "unexpected")
+        }
+        let result = try await streamText(
+            model: .custom(provider: provider), provider: provider, messages: [.user("act")], tools: [tool],
+            maxSteps: 2, configuration: TachikomaConfiguration(loadFromEnvironment: false),
+        )
+        var receivedTerminal = false
+        do {
+            for try await delta in result.stream {
+                if delta.type == .done {
+                    receivedTerminal = true
+                }
+            }
+            Issue.record("Expected post-terminal rejection")
+        } catch {
+            #expect(error.localizedDescription.contains("after its terminal event"))
+        }
+        #expect(!receivedTerminal)
+        #expect(counter.current == 0)
+        #expect(provider.recordedRequests().count == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: ["direct", "any", "all"])
     func `shared settings do not share a streaming token counter`(wrapper: String) async throws {
         let tokenLimit = TokenCountStopCondition(maxTokens: 3)
