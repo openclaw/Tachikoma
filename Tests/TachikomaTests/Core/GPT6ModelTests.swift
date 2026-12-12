@@ -2,7 +2,7 @@ import Testing
 @testable import Tachikoma
 
 struct GPT6ModelTests {
-    @Test(arguments: [LanguageModel.OpenAI.gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna])
+    @Test(arguments: [LanguageModel.OpenAI.gpt63Astra, .gpt62Astra, .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna])
     func `catalog and parsing`(model: LanguageModel.OpenAI) throws {
         let expected = LanguageModel.openai(model)
         for name in [
@@ -21,7 +21,10 @@ struct GPT6ModelTests {
         #expect(model.contextLength == 1_050_000)
         #expect(model.supportsVision)
         #expect(model.supportsTools)
-        #expect(!model.supportsAudioInput)
+        #expect(model.supportsAudioInput == (model == .gpt63Astra))
+        #expect(OpenAIAPIMode.defaultMode(for: model) == .responses)
+        let options = ModelCapabilityRegistry.shared.capabilities(for: expected).supportedProviderOptions
+        #expect(options.supportsReasoningEffort)
 
         let config = TachikomaConfiguration(loadFromEnvironment: false)
         config.setAPIKey("test-openai", for: .openai)
@@ -31,7 +34,28 @@ struct GPT6ModelTests {
             #expect(provider.modelId == model.modelId)
             #expect(provider.capabilities.maxOutputTokens == 128_000)
             #expect(provider.capabilities.contextLength == 1_050_000)
+            #expect(provider.capabilities.supportsAudioInput == model.supportsAudioInput)
         }
+    }
+
+    @Test(arguments: [(LanguageModel.OpenAI.gpt63Astra, "gpt-6.3-astra"), (.gpt62Astra, "gpt-6.2-astra")])
+    func `versioned Astra identifiers`(model: LanguageModel.OpenAI, identifier: String) throws {
+        #expect(model.modelId == identifier)
+        #expect(LanguageModel.openai(model).description == "OpenAI/\(identifier)")
+        let compact = identifier.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ".", with: "")
+        #expect(LanguageModel.parse(from: compact) == .openai(model))
+        let config = TachikomaConfiguration(loadFromEnvironment: false)
+        config.setAPIKey("test-openai", for: .openai)
+        let provider = try OpenAIResponsesProvider(model: .custom(identifier), configuration: config)
+        #expect(provider.modelId == identifier)
+        #expect(provider.capabilities.contextLength == 1_050_000)
+        #expect(provider.capabilities.supportsAudioInput == model.supportsAudioInput)
+    }
+
+    @Test
+    func `generation defaults are unchanged`() {
+        #expect(LanguageModel.default == .anthropic(.opus5))
+        #expect(LanguageModel.defaultStreaming == .openai(.gpt55))
     }
 
     @Test
@@ -50,6 +74,10 @@ struct GPT6ModelTests {
             "gpt-6.10-sol",
             "gpt-6.1-astra",
             "my-gpt61sol-distill",
+            "gpt-6.3",
+            "6.3-astra",
+            "astra-6.3",
+            "gpt-6.3-astra-pro",
         ] {
             #expect(LanguageModel.parse(from: name) == nil)
         }
@@ -57,13 +85,19 @@ struct GPT6ModelTests {
 
     @Test(arguments: [
         (LanguageModel.OpenAI.gpt6Astra, 10.0, 50.0),
+        (.gpt63Astra, 8.0, 40.0),
+        (.gpt62Astra, 8.0, 40.0),
         (.gpt6Sol, 2.0, 10.0),
         (.gpt61Sol, 2.0, 10.0),
         (.gpt6Luna, 0.1, 0.5),
     ])
     func `standard pricing`(model: LanguageModel.OpenAI, input: Double, output: Double) {
         let calculator = ModelCostCalculator()
-        for selection in [LanguageModel.openai(model), .openai(.custom(model.modelId))] {
+        for selection in [
+            LanguageModel.openai(model),
+            .openai(.custom(model.modelId)),
+            .openai(.custom("openai/\(model.modelId)")),
+        ] {
             let short = calculator.calculateCost(for: selection, usage: Usage(inputTokens: 272_000, outputTokens: 1000))
             #expect(abs(short.input - 0.272 * input) < 0.000001)
             #expect(abs(short.output - 0.001 * output) < 0.000001)

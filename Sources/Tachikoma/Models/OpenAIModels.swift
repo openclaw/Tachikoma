@@ -9,6 +9,8 @@ extension LanguageModel {
         case gpt5ChatLatest
 
         /// GPT-6 series.
+        case gpt63Astra
+        case gpt62Astra
         case gpt61Sol
         case gpt6Astra
         case gpt6Sol
@@ -40,6 +42,8 @@ extension LanguageModel {
             [
                 .chatLatest,
                 .gpt5ChatLatest,
+                .gpt63Astra,
+                .gpt62Astra,
                 .gpt61Sol,
                 .gpt6Astra,
                 .gpt6Sol,
@@ -63,6 +67,8 @@ extension LanguageModel {
             case let .custom(id): id
             case .chatLatest: "chat-latest"
             case .gpt5ChatLatest: "gpt-5-chat-latest"
+            case .gpt63Astra: "gpt-6.3-astra"
+            case .gpt62Astra: "gpt-6.2-astra"
             case .gpt61Sol: "gpt-6.1-sol"
             case .gpt6Astra: "gpt-6-astra"
             case .gpt6Sol: "gpt-6-sol"
@@ -85,7 +91,7 @@ extension LanguageModel {
             switch self {
             case .chatLatest,
                  .gpt5ChatLatest,
-                 .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna,
+                 .gpt63Astra, .gpt62Astra, .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna,
                  .gpt56Sol, .gpt56Terra, .gpt56Luna,
                  .gpt55,
                  .gpt54, .gpt54Mini, .gpt54Nano,
@@ -98,7 +104,7 @@ extension LanguageModel {
             switch self {
             case .chatLatest,
                  .gpt5ChatLatest,
-                 .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna,
+                 .gpt63Astra, .gpt62Astra, .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna,
                  .gpt56Sol, .gpt56Terra, .gpt56Luna,
                  .gpt55,
                  .gpt54, .gpt54Mini, .gpt54Nano,
@@ -109,7 +115,7 @@ extension LanguageModel {
 
         public var supportsAudioInput: Bool {
             switch self {
-            case .gpt55,
+            case .gpt63Astra, .gpt55,
                  .gpt54, .gpt54Mini, .gpt54Nano,
                  .gpt5, .gpt5Pro, .gpt5Mini, .gpt5Nano: true // GPT-5+ is fully multimodal
             default: false
@@ -134,7 +140,7 @@ extension LanguageModel {
             switch self {
             case .gpt5ChatLatest:
                 128_000
-            case .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna:
+            case .gpt63Astra, .gpt62Astra, .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna:
                 1_050_000
             case .gpt56Sol, .gpt56Terra, .gpt56Luna:
                 372_000
@@ -151,6 +157,8 @@ extension LanguageModel {
                 .replacingOccurrences(of: "_", with: "")
                 .replacingOccurrences(of: ".", with: "")
             return switch compact {
+            case "gpt63astra": .gpt63Astra
+            case "gpt62astra": .gpt62Astra
             case "gpt61", "gpt61sol": .gpt61Sol
             case "gpt6", "gpt6astra": .gpt6Astra
             case "gpt6sol": .gpt6Sol

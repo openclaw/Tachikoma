@@ -46,8 +46,9 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             throw TachikomaError.unsupportedOperation("OpenAI model '\(model.modelId)' is no longer supported")
         }
 
-        self.model = model
         self.modelId = model.modelId
+        let model = LanguageModel.OpenAI.gpt6Model(for: model.modelId) ?? model
+        self.model = model
         self.configuration = configuration
         self.session = session
 
@@ -84,6 +85,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             supportsVision: model.supportsVision,
             supportsTools: model.supportsTools,
             supportsStreaming: true,
+            supportsAudioInput: model == .gpt63Astra,
             contextLength: model.contextLength,
             maxOutputTokens: maxOutputTokens,
         )
@@ -1272,7 +1274,9 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
 
     private static func isGPT5Model(_ model: LanguageModel.OpenAI) -> Bool {
         switch model {
-        case .gpt61Sol,
+        case .gpt63Astra,
+             .gpt62Astra,
+             .gpt61Sol,
              .gpt6Astra,
              .gpt6Sol,
              .gpt6Luna,

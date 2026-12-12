@@ -526,9 +526,9 @@ public struct ModelCostCalculator: Sendable {
 
     /// Calculate cost for a model usage
     public func calculateCost(for model: LanguageModel, usage: Usage) -> Usage.Cost {
-        // Calculate cost for a model usage
-        var pricing = self.getPricing(for: model)
-        if case let .openai(openai) = model, openai.isGPT6, usage.inputTokens > 272_000 {
+        let pricingModel = self.pricingModel(for: model)
+        var pricing = self.getPricing(for: pricingModel)
+        if case let .openai(openai) = pricingModel, openai.isGPT6, usage.inputTokens > 272_000 {
             pricing.input *= 2
             pricing.output *= 1.5
         }
@@ -537,6 +537,17 @@ public struct ModelCostCalculator: Sendable {
         let outputCost = Double(usage.outputTokens) * pricing.output / 1_000_000.0
 
         return Usage.Cost(input: inputCost, output: outputCost)
+    }
+
+    private func pricingModel(for model: LanguageModel) -> LanguageModel {
+        guard
+            case let .openai(.custom(id)) = model,
+            case let .openai(resolved) = LanguageModel.parse(from: id) else { return model }
+
+        switch resolved {
+        case .gpt56Sol, .gpt56Terra, .gpt56Luna: return .openai(resolved)
+        default: return resolved.isGPT6 ? .openai(resolved) : model
+        }
     }
 
     /// Get pricing information for a model (per million tokens)
@@ -548,6 +559,7 @@ public struct ModelCostCalculator: Sendable {
             switch openaiModel {
             case .chatLatest: (5.00, 30.00) // ChatGPT Instant alias pricing estimate
             case .gpt5ChatLatest: (1.25, 10.00)
+            case .gpt63Astra, .gpt62Astra: (8.00, 40.00)
             case .gpt6Astra: (10.00, 50.00)
             case .gpt6Sol: (2.00, 10.00)
             case .gpt61Sol: (2.00, 10.00)
@@ -563,17 +575,7 @@ public struct ModelCostCalculator: Sendable {
             case .gpt5Pro: (12.00, 48.00) // Higher reasoning budget
             case .gpt5Mini: (1.00, 4.00) // GPT-5 Mini pricing estimate
             case .gpt5Nano: (0.50, 2.00) // GPT-5 Nano pricing estimate
-            case let .custom(id):
-                switch LanguageModel.parse(from: id) {
-                case .openai(.gpt6Astra): (10.00, 50.00)
-                case .openai(.gpt6Sol): (2.00, 10.00)
-                case .openai(.gpt61Sol): (2.00, 10.00)
-                case .openai(.gpt6Luna): (0.10, 0.50)
-                case .openai(.gpt56Sol): (5.00, 30.00)
-                case .openai(.gpt56Terra): (2.50, 15.00)
-                case .openai(.gpt56Luna): (1.00, 6.00)
-                default: (2.50, 10.00) // Default estimate
-                }
+            case .custom: (2.50, 10.00)
             }
         // Anthropic Pricing (as of 2026)
         case let .anthropic(anthropicModel):
