@@ -17,7 +17,10 @@ struct OpenAIResponsesProviderTests {}
 
 @Suite(.serialized)
 struct OpenAIResponsesProviderTests {
-    @Test(arguments: [LanguageModel.OpenAI.gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna])
+    @Test(arguments: [
+        LanguageModel.OpenAI.gpt63Astra, .gpt62Astra, .gpt61Sol, .gpt6Astra, .gpt6Sol, .gpt6Luna,
+        .custom("gpt-6.1"), .custom("gpt-6.3-astra"),
+    ])
     func `gpt 6 request parameters`(model: LanguageModel.OpenAI) async throws {
         let config = TachikomaConfiguration(loadFromEnvironment: false)
         config.setAPIKey("live-openai", for: .openai)
@@ -29,6 +32,8 @@ struct OpenAIResponsesProviderTests {
                 #expect(request.url?.path == "/v1/responses")
                 #expect(json["model"] as? String == model.modelId)
                 #expect((json["reasoning"] as? [String: Any])?["effort"] as? String == effort.rawValue)
+                #expect((json["reasoning"] as? [String: Any])?["mode"] == nil)
+                #expect(json["service_tier"] == nil)
                 #expect(json["max_output_tokens"] as? Int == 4096)
                 if effort == .none {
                     #expect(json["temperature"] as? Double == 0.2)
@@ -57,6 +62,9 @@ struct OpenAIResponsesProviderTests {
         (LanguageModel.OpenAI.gpt6Astra, OpenAIOptions.ReasoningEffort.none),
         (.gpt6Astra, .minimal), (.gpt6Sol, .minimal), (.gpt6Luna, .minimal),
         (.gpt61Sol, .none), (.gpt61Sol, .minimal),
+        (.gpt63Astra, .none), (.gpt63Astra, .minimal),
+        (.gpt62Astra, .none), (.gpt62Astra, .minimal),
+        (.custom("gpt-6.3-astra"), .none),
     ])
     func `gpt 6 rejects unsupported effort`(
         model: LanguageModel.OpenAI,
@@ -629,6 +637,8 @@ struct OpenAIResponsesProviderTests {
         (.gpt56Terra, "gpt-5.6-terra"),
         (.gpt56Luna, "gpt-5.6-luna"),
         (.gpt6Astra, "gpt-6-astra"),
+        (.gpt63Astra, "gpt-6.3-astra"),
+        (.gpt62Astra, "gpt-6.2-astra"),
         (.gpt6Sol, "gpt-6-sol"),
         (.gpt61Sol, "gpt-6.1-sol"),
         (.gpt6Luna, "gpt-6-luna"),

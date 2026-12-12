@@ -548,6 +548,7 @@ public struct ModelCostCalculator: Sendable {
             switch openaiModel {
             case .chatLatest: (5.00, 30.00) // ChatGPT Instant alias pricing estimate
             case .gpt5ChatLatest: (1.25, 10.00)
+            case .gpt63Astra, .gpt62Astra: (8.00, 40.00)
             case .gpt6Astra: (10.00, 50.00)
             case .gpt6Sol: (2.00, 10.00)
             case .gpt61Sol: (2.00, 10.00)
@@ -565,6 +566,7 @@ public struct ModelCostCalculator: Sendable {
             case .gpt5Nano: (0.50, 2.00) // GPT-5 Nano pricing estimate
             case let .custom(id):
                 switch LanguageModel.parse(from: id) {
+                case .openai(.gpt63Astra), .openai(.gpt62Astra): (8.00, 40.00)
                 case .openai(.gpt6Astra): (10.00, 50.00)
                 case .openai(.gpt6Sol): (2.00, 10.00)
                 case .openai(.gpt61Sol): (2.00, 10.00)
