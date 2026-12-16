@@ -1275,7 +1275,7 @@ extension LanguageModel {
             return LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: model.modelId)
         case let .anthropicCompatible(modelId, _):
             return LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: modelId)
-        case let .openRouter(modelId), let .together(modelId):
+        case let .openRouter(modelId), let .together(modelId), let .aimlapi(modelId):
             return LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: modelId)
         case let .openaiCompatible(modelId, _):
             return LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: modelId)
@@ -1298,6 +1298,7 @@ extension LanguageModel {
              .openaiCompatible,
              .openRouter,
              .together,
+             .aimlapi,
              .replicate,
              .google,
              .mistral,

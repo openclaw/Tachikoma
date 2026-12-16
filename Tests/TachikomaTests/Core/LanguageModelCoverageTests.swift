@@ -114,6 +114,7 @@ struct LanguageModelCoverageTests {
             .lmstudio(.gptOSS20B),
             .openRouter(modelId: "openrouter/alpha"),
             .together(modelId: "together/beta"),
+            .aimlapi(modelId: "openai/gpt-5.4-mini"),
             .replicate(modelId: "replicate/gamma"),
             .openaiCompatible(modelId: "compat", baseURL: "https://example.com"),
             .anthropicCompatible(modelId: "claude-proxy", baseURL: "https://proxy"),

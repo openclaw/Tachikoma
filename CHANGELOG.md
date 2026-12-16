@@ -4,6 +4,8 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Add AI/ML API as an OpenAI-compatible provider: `.aimlapi(modelId:)`, `Provider.aimlapi` with `AIMLAPI_API_KEY` (or `AIML_API_KEY`), and `aimlapi/<model>` strings. The key is only sent to `https://api.aimlapi.com`.
+
 ## 0.7.0 - 2026-12-12
 
 **Highlights:** Use GPT-6.3 Astra and GPT-6.2 Astra through OpenAI Responses, run and cancel multi-step streaming tool calls, and keep sensitive tool arguments and malformed event bodies out of logs.

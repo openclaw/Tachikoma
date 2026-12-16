@@ -10,6 +10,9 @@ extension LanguageModel {
     /// GPT-OSS-120B via LMStudio (default quantization)
     public static let gptOSS120B_LMStudio = LanguageModel.lmstudio(.gptOSS120B)
 
+    /// Provider prefixes that route a model string to AI/ML API, e.g. `aimlapi/openai/gpt-5.4-mini`.
+    static let aimlapiProviderAliases: Set<String> = ["aimlapi", "aiml-api", "aiml_api"]
+
     /// Parse a loose model string (as entered by users or configuration files) into a strongly typed model.
     public static func parse(from modelString: String) -> LanguageModel? {
         // Parse a loose model string (as entered by users or configuration files) into a strongly typed model.
@@ -64,6 +67,9 @@ extension LanguageModel {
             }
             if provider == "openrouter" {
                 return .openRouter(modelId: qualified.model)
+            }
+            if Self.aimlapiProviderAliases.contains(provider) {
+                return .aimlapi(modelId: qualified.model)
             }
             if !["openai", "anthropic", "google", "gemini", "grok", "xai"].contains(provider) {
                 return .openRouter(modelId: trimmed)

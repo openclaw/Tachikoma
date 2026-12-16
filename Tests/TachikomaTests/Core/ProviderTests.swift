@@ -197,6 +197,7 @@ enum ProviderTests {
                 .minimax,
                 .minimaxCN,
                 .kimi,
+                .aimlapi,
                 .ollama,
                 .lmstudio,
                 .azureOpenAI,

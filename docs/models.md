@@ -85,5 +85,14 @@ Local providers ship curated enums plus `.custom("<model-id>")` for anything you
 
 ## Aggregators / custom endpoints
 
-- `.openRouter(modelId:)`, `.together(modelId:)`, `.replicate(modelId:)`
+- `.openRouter(modelId:)`, `.together(modelId:)`, `.aimlapi(modelId:)`, `.replicate(modelId:)`
 - `.openaiCompatible(modelId:baseURL:)`, `.anthropicCompatible(modelId:baseURL:)`, `.custom(provider:)`
+
+### AI/ML API (`.aimlapi(modelId:)`)
+
+AI/ML API serves chat models from many vendors through one OpenAI-compatible endpoint at
+`https://api.aimlapi.com/v1`. Configure `AIMLAPI_API_KEY` (or `AIML_API_KEY`) and pass catalog ids as-is,
+for example `.aimlapi(modelId: "openai/gpt-5.4-mini")` or the string `aimlapi/openai/gpt-5.4-mini`. Chat
+models are the entries with `type` `openai/chat-completions` in
+`https://api.aimlapi.com/v1/models?include=all`. The key is only sent to `https://api.aimlapi.com`, and
+redirects to other hosts are refused; use `.openaiCompatible` for a proxy.

@@ -22,6 +22,7 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
     // Third-party aggregators
     case openRouter(modelId: String)
     case together(modelId: String)
+    case aimlapi(modelId: String)
     case replicate(modelId: String)
 
     // Custom endpoints
@@ -63,6 +64,8 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
             return "OpenRouter/\(modelId)"
         case let .together(modelId):
             return "Together/\(modelId)"
+        case let .aimlapi(modelId):
+            return "AIMLAPI/\(modelId)"
         case let .replicate(modelId):
             return "Replicate/\(modelId)"
         case let .openaiCompatible(modelId, baseURL):
@@ -104,6 +107,8 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
             modelId
         case let .together(modelId):
             modelId
+        case let .aimlapi(modelId):
+            modelId
         case let .replicate(modelId):
             modelId
         case let .openaiCompatible(modelId, _):
@@ -141,7 +146,7 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
             model.supportsVision
         case .azureOpenAI:
             true // Azure mirrors OpenAI models with vision support when available
-        case .openRouter, .together, .replicate:
+        case .openRouter, .together, .aimlapi, .replicate:
             false // Unknown, assume no vision support
         case .openaiCompatible, .anthropicCompatible:
             false // Unknown, assume no vision support
@@ -161,6 +166,9 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
             return !Anthropic.hasStreamingRefusalRisk(modelId: modelId)
         }
         if case let .together(modelId) = self {
+            return !Anthropic.hasStreamingRefusalRisk(modelId: modelId)
+        }
+        if case let .aimlapi(modelId) = self {
             return !Anthropic.hasStreamingRefusalRisk(modelId: modelId)
         }
         if case let .openaiCompatible(modelId, _) = self {
@@ -218,6 +226,8 @@ public enum LanguageModel: Sendable, CustomStringConvertible, Hashable {
             "OpenRouter"
         case .together:
             "Together"
+        case .aimlapi:
+            "AI/ML API"
         case .replicate:
             "Replicate"
         case .openaiCompatible:
@@ -276,7 +286,7 @@ extension LanguageModel {
             model.supportsAudioInput
         case .azureOpenAI:
             false // Azure chat endpoints currently omit audio input
-        case .openRouter, .together, .replicate:
+        case .openRouter, .together, .aimlapi, .replicate:
             false // Unknown, assume no audio input support
         case .openaiCompatible, .anthropicCompatible:
             false // Unknown, assume no audio input support
@@ -311,7 +321,7 @@ extension LanguageModel {
             model.supportsAudioOutput
         case .azureOpenAI:
             false // Azure chat endpoints currently omit audio output
-        case .openRouter, .together, .replicate:
+        case .openRouter, .together, .aimlapi, .replicate:
             false // Unknown, assume no audio output support
         case .openaiCompatible, .anthropicCompatible:
             false // Unknown, assume no audio output support
@@ -346,7 +356,7 @@ extension LanguageModel {
             model.supportsTools
         case .azureOpenAI:
             true // Azure OpenAI mirrors OpenAI tool support
-        case .openRouter, .together, .replicate:
+        case .openRouter, .together, .aimlapi, .replicate:
             true // Most aggregator models support tools
         case .openaiCompatible, .anthropicCompatible:
             true // Assume tools support for compatible APIs
@@ -381,7 +391,7 @@ extension LanguageModel {
             model.contextLength
         case .azureOpenAI:
             128_000 // conservative default matching OpenAI tier
-        case let .openRouter(modelId), let .together(modelId):
+        case let .openRouter(modelId), let .together(modelId), let .aimlapi(modelId):
             if Anthropic.hasMillionTokenContext(modelId: modelId) {
                 1_000_000
             } else {
@@ -447,6 +457,9 @@ extension LanguageModel {
         case let .together(modelId):
             hasher.combine("together")
             hasher.combine(modelId)
+        case let .aimlapi(modelId):
+            hasher.combine("aimlapi")
+            hasher.combine(modelId)
         case let .replicate(modelId):
             hasher.combine("replicate")
             hasher.combine(modelId)
@@ -498,6 +511,8 @@ extension LanguageModel {
         case let (.openRouter(lhsId), .openRouter(rhsId)):
             lhsId == rhsId
         case let (.together(lhsId), .together(rhsId)):
+            lhsId == rhsId
+        case let (.aimlapi(lhsId), .aimlapi(rhsId)):
             lhsId == rhsId
         case let (.replicate(lhsId), .replicate(rhsId)):
             lhsId == rhsId
