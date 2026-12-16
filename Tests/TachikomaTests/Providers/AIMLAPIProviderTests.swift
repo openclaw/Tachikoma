@@ -99,6 +99,64 @@ struct AIMLAPIProviderTests {
         )
         #expect(withoutKey == .openai(.gpt55))
     }
+
+    @Test
+    func `An AI/ML API key alone picks AI/ML API before the local Ollama fallback`() {
+        let onlyAIMLAPI = ProviderParser.determineDefaultModel(
+            from: "",
+            hasOpenAI: false,
+            hasAnthropic: false,
+            hasGoogle: false,
+            hasAIMLAPI: true,
+        )
+        #expect(onlyAIMLAPI == .aimlapi(modelId: "openai/gpt-5.4-mini"))
+
+        let noKeys = ProviderParser.determineDefaultModel(
+            from: "",
+            hasOpenAI: false,
+            hasAnthropic: false,
+            hasGoogle: false,
+        )
+        #expect(noKeys == .ollama(.llama33))
+    }
+
+    @Test
+    func `Existing provider keys keep their default when an AI/ML API key is added`() {
+        let cases: [(LanguageModel, LanguageModel)] = [
+            (
+                ProviderParser.determineDefaultModel(
+                    from: "", hasOpenAI: false, hasAnthropic: true, hasGoogle: false, hasAIMLAPI: true,
+                ),
+                .anthropic(.opus5),
+            ),
+            (
+                ProviderParser.determineDefaultModel(
+                    from: "", hasOpenAI: true, hasAnthropic: false, hasGoogle: false, hasAIMLAPI: true,
+                ),
+                .openai(.gpt55),
+            ),
+            (
+                ProviderParser.determineDefaultModel(
+                    from: "", hasOpenAI: false, hasAnthropic: false, hasGoogle: false, hasKimi: true, hasAIMLAPI: true,
+                ),
+                .kimi(.k26),
+            ),
+            (
+                ProviderParser.determineDefaultModel(
+                    from: "",
+                    hasOpenAI: false,
+                    hasAnthropic: false,
+                    hasGoogle: false,
+                    hasAIMLAPI: true,
+                    configuredDefault: .grok(.grok43),
+                ),
+                .grok(.grok43),
+            ),
+        ]
+        for (actual, expected) in cases {
+            #expect(actual == expected)
+        }
+    }
 }
 
 @Suite(.serialized)

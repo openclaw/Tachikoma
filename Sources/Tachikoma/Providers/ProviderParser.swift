@@ -437,7 +437,7 @@ public enum ProviderParser {
         hasGoogle: Bool,
         hasMiniMax: Bool,
         hasKimi: Bool,
-        hasAIMLAPI _: Bool,
+        hasAIMLAPI: Bool,
         hasOllama _: Bool,
     )
         -> LanguageModel
@@ -454,6 +454,8 @@ public enum ProviderParser {
             .minimax(.m27)
         } else if hasKimi {
             .kimi(.k26)
+        } else if hasAIMLAPI {
+            .aimlapi(modelId: AIMLAPIProvider.defaultModelId)
         } else {
             .ollama(.llama33)
         }

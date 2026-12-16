@@ -5,6 +5,7 @@ All notable changes to the Tachikoma project will be documented in this file.
 ## Unreleased
 
 - Add AI/ML API as an OpenAI-compatible provider: `.aimlapi(modelId:)`, `Provider.aimlapi` with `AIMLAPI_API_KEY` (or `AIML_API_KEY`), and `aimlapi/<model>` strings. The key is only sent to `https://api.aimlapi.com`.
+- Fall back to AI/ML API (`openai/gpt-5.4-mini`) when its key is the only provider key found, ahead of the local Ollama default. Users with any other provider key or a configured default keep their current model.
 
 ## 0.7.0 - 2026-12-12
 
