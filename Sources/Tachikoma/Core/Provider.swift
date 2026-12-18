@@ -50,6 +50,9 @@ public enum Provider: Sendable, Hashable, Codable {
     /// Kimi provider (Moonshot AI, OpenAI-compatible API)
     case kimi
 
+    /// AI/ML API provider (OpenAI-compatible gateway to many hosted models)
+    case aimlapi
+
     /// Ollama provider (local model hosting)
     case ollama
 
@@ -74,6 +77,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case .minimax: "minimax"
         case .minimaxCN: "minimax-cn"
         case .kimi: "kimi"
+        case .aimlapi: "aimlapi"
         case .ollama: "ollama"
         case .lmstudio: "lmstudio"
         case .azureOpenAI: "azure-openai"
@@ -93,6 +97,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case .minimax: "MiniMax"
         case .minimaxCN: "MiniMax China"
         case .kimi: "Kimi"
+        case .aimlapi: "AI/ML API"
         case .ollama: "Ollama"
         case .lmstudio: "LMStudio"
         case .azureOpenAI: "Azure OpenAI"
@@ -112,6 +117,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case .minimax: "MINIMAX_API_KEY"
         case .minimaxCN: "MINIMAX_CN_API_KEY"
         case .kimi: "MOONSHOT_API_KEY"
+        case .aimlapi: "AIMLAPI_API_KEY"
         case .ollama: "OLLAMA_API_KEY"
         case .lmstudio: "" // LMStudio doesn't need API keys
         case .azureOpenAI: "AZURE_OPENAI_API_KEY"
@@ -126,6 +132,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case .google: ["GOOGLE_API_KEY"] // Backwards compatibility
         case .minimaxCN: ["MINIMAX_API_KEY"]
         case .kimi: ["KIMI_API_KEY"]
+        case .aimlapi: ["AIML_API_KEY"]
         case .azureOpenAI: ["AZURE_OPENAI_TOKEN", "AZURE_OPENAI_BEARER_TOKEN"]
         default: []
         }
@@ -143,6 +150,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case .minimax: "https://api.minimax.io/anthropic"
         case .minimaxCN: "https://api.minimaxi.com/anthropic"
         case .kimi: "https://api.moonshot.ai/v1"
+        case .aimlapi: "https://api.aimlapi.com/v1"
         case .ollama: "http://localhost:11434"
         case .lmstudio: "http://localhost:1234/v1"
         case .azureOpenAI: nil // Requires resource or endpoint
@@ -172,6 +180,7 @@ public enum Provider: Sendable, Hashable, Codable {
             .minimax,
             .minimaxCN,
             .kimi,
+            .aimlapi,
             .ollama,
             .lmstudio,
             .azureOpenAI,
@@ -191,6 +200,7 @@ public enum Provider: Sendable, Hashable, Codable {
         case "minimax": .minimax
         case "minimax-cn", "minimax_cn", "minimaxi": .minimaxCN
         case "kimi", "moonshot": .kimi
+        case "aimlapi", "aiml-api", "aiml_api": .aimlapi
         case "ollama": .ollama
         case "lmstudio": .lmstudio
         case "azure-openai", "azure_openai", "azureopenai": .azureOpenAI

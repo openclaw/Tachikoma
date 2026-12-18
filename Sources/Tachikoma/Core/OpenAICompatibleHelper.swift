@@ -397,6 +397,8 @@ struct OpenAICompatibleHelper {
             .openRouter(modelId: modelId)
         case "together":
             .together(modelId: modelId)
+        case "ai/ml api":
+            .aimlapi(modelId: modelId)
         default:
             .openaiCompatible(modelId: modelId, baseURL: baseURL)
         }

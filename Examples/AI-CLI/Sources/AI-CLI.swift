@@ -374,6 +374,7 @@ struct AICLI {
         case .minimax: .minimax
         case .minimaxCN: .minimaxCN
         case .kimi: .kimi
+        case .aimlapi: .aimlapi
         case .mistral: .mistral
         case .groq: .groq
         case .grok: .grok
@@ -416,6 +417,10 @@ struct AICLI {
             print("Set your Moonshot AI API key:")
             print("export MOONSHOT_API_KEY='your-key-here'")
             print("Setup guide: https://platform.kimi.ai/docs/guide/start-using-kimi-api")
+        case .aimlapi:
+            print("Set your AI/ML API key:")
+            print("export AIMLAPI_API_KEY='your-key-here'")
+            print("Get your key at: https://aimlapi.com/app/keys")
         case .mistral:
             print("Set your Mistral API key:")
             print("export MISTRAL_API_KEY='your-key-here'")

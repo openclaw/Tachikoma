@@ -216,6 +216,8 @@ public final class ModelCapabilityRegistry: @unchecked Sendable {
             "openrouter:\(modelId)"
         case let .together(modelId):
             "together:\(modelId)"
+        case let .aimlapi(modelId):
+            "aimlapi:\(modelId)"
         case let .replicate(modelId):
             "replicate:\(modelId)"
         case let .openaiCompatible(endpoint, modelId):
@@ -439,7 +441,8 @@ public final class ModelCapabilityRegistry: @unchecked Sendable {
             return matches(modelId)
         case let .openRouter(modelId),
              let .openaiCompatible(modelId, _),
-             let .together(modelId):
+             let .together(modelId),
+             let .aimlapi(modelId):
             return matches(modelId)
         case let .custom(provider):
             guard

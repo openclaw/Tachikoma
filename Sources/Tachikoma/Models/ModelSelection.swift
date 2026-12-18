@@ -83,6 +83,9 @@ public struct ModelSelector {
             if provider == "openrouter" {
                 return .openRouter(modelId: qualified.model)
             }
+            if LanguageModel.aimlapiProviderAliases.contains(provider) {
+                return .aimlapi(modelId: qualified.model)
+            }
             if provider == "ollama" {
                 // Ollama is an open registry: pass unknown names through as custom
                 // model ids instead of gating on the known-model list.
@@ -600,6 +603,7 @@ public func getAllAvailableModels() -> String {
 
     output += "\nCustom Models:\n"
     output += "  • OpenRouter: anthropic/claude-fable-5\n"
+    output += "  • AI/ML API: aimlapi/openai/gpt-5.4-mini\n"
     output += "  • Custom OpenAI: custom-gpt-model\n"
     output += "  • Local Ollama: any-model:tag\n"
 

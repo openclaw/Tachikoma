@@ -97,6 +97,7 @@ public enum ProviderParser {
     ///   - hasGoogle: Whether Google/Gemini API key is available
     ///   - hasMiniMax: Whether MiniMax API key is available
     ///   - hasKimi: Whether Moonshot/Kimi API key is available
+    ///   - hasAIMLAPI: Whether an AI/ML API key is available
     ///   - hasOllama: Whether Ollama is available (always true as it doesn't require API key)
     ///   - configuredDefault: Optional default from configuration
     ///   - isEnvironmentProvided: Whether the providers string came from environment variable
@@ -109,6 +110,7 @@ public enum ProviderParser {
         hasGoogle: Bool? = nil,
         hasMiniMax: Bool = false,
         hasKimi: Bool = false,
+        hasAIMLAPI: Bool = false,
         hasOllama: Bool = true,
         configuredDefault: LanguageModel? = nil,
         isEnvironmentProvided: Bool = false,
@@ -136,6 +138,8 @@ public enum ProviderParser {
                 environmentModel = self.parseMiniMaxCNModel(config.model)
             case "kimi" where hasKimi, "moonshot" where hasKimi:
                 environmentModel = self.parseKimiModel(config.model)
+            case "aimlapi" where hasAIMLAPI, "aiml-api" where hasAIMLAPI, "aiml_api" where hasAIMLAPI:
+                environmentModel = .aimlapi(modelId: config.model)
             case "grok" where hasGrok, "xai" where hasGrok:
                 environmentModel = self.parseGrokModel(config.model)
             case "ollama" where hasOllama:
@@ -171,6 +175,7 @@ public enum ProviderParser {
                 hasGoogle: canFallbackToGoogle,
                 hasMiniMax: hasMiniMax,
                 hasKimi: hasKimi,
+                hasAIMLAPI: hasAIMLAPI,
                 hasOllama: hasOllama,
             )
         }
@@ -192,6 +197,7 @@ public enum ProviderParser {
         hasGoogle: Bool? = nil,
         hasMiniMax: Bool = false,
         hasKimi: Bool = false,
+        hasAIMLAPI: Bool = false,
         hasOllama: Bool = true,
         configuredDefault: LanguageModel? = nil,
     )
@@ -206,6 +212,7 @@ public enum ProviderParser {
             hasGoogle: hasGoogle,
             hasMiniMax: hasMiniMax,
             hasKimi: hasKimi,
+            hasAIMLAPI: hasAIMLAPI,
             hasOllama: hasOllama,
             configuredDefault: configuredDefault,
             isEnvironmentProvided: false,
@@ -430,6 +437,7 @@ public enum ProviderParser {
         hasGoogle: Bool,
         hasMiniMax: Bool,
         hasKimi: Bool,
+        hasAIMLAPI: Bool,
         hasOllama _: Bool,
     )
         -> LanguageModel
@@ -446,6 +454,8 @@ public enum ProviderParser {
             .minimax(.m27)
         } else if hasKimi {
             .kimi(.k26)
+        } else if hasAIMLAPI {
+            .aimlapi(modelId: AIMLAPIProvider.defaultModelId)
         } else {
             .ollama(.llama33)
         }

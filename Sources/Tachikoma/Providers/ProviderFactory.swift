@@ -95,6 +95,9 @@ public struct ProviderFactory {
         case let .together(modelId):
             return try TogetherProvider(modelId: modelId, configuration: configuration)
 
+        case let .aimlapi(modelId):
+            return try AIMLAPIProvider(modelId: modelId, configuration: configuration)
+
         case let .replicate(modelId):
             return try ReplicateProvider(modelId: modelId, configuration: configuration)
 
