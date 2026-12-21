@@ -133,7 +133,7 @@ struct GenerationTests {
     }
 
     @Test
-    func `StreamText rejects refusal-prone aggregator models`() async throws {
+    func `StreamText rejects refusal-prone aggregator models`() async {
         let factoryInvocation = MessageBox()
         let configuration = TachikomaConfiguration(loadFromEnvironment: false)
         configuration.setProviderFactoryOverride { _, _ in
@@ -163,7 +163,7 @@ struct GenerationTests {
     }
 
     @Test
-    func `StreamObject rejects unsupported streaming models`() async throws {
+    func `StreamObject rejects unsupported streaming models`() async {
         struct Payload: Codable, Sendable {
             let ok: Bool
         }

@@ -12,7 +12,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
     public let capabilities: ModelCapabilities
 
     private let model: LanguageModel.OpenAI
-    private let configuration: TachikomaConfiguration
     private let session: URLSession
     private let transport: Transport
 
@@ -31,8 +30,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
     private static let platformBaseURL = "https://api.openai.com/v1"
     private static let codexBaseURL = "https://chatgpt.com/backend-api/codex"
 
-    private static let debugLogURL = URL(fileURLWithPath: "/tmp/tachikoma-gpt5.log")
-
     var isResponseCacheSafe: Bool {
         false
     }
@@ -49,7 +46,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         self.modelId = model.modelId
         let model = LanguageModel.OpenAI.gpt6Model(for: model.modelId) ?? model
         self.model = model
-        self.configuration = configuration
         self.session = session
 
         // Prefer API keys when explicitly configured. ChatGPT OAuth uses the Codex backend,
@@ -75,10 +71,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             throw TachikomaError.authenticationFailed("OPENAI_API_KEY or OpenAI OAuth login not found")
         }
 
-        // Set capabilities based on model
-        let isReasoningModel = Self.isReasoningModel(model)
-        let isGPT5 = Self.isGPT5Model(model)
-        let hasLargeOutputWindow = isReasoningModel || isGPT5 || model == .chatLatest
+        let hasLargeOutputWindow = Self.isGPT5Model(model) || model == .chatLatest
         let maxOutputTokens = model == .gpt5ChatLatest ? 16384 : (hasLargeOutputWindow ? 128_000 : 4096)
 
         self.capabilities = ModelCapabilities(
@@ -131,8 +124,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         // Encode request
         let encoder = JSONEncoder()
         urlRequest.httpBody = try encoder.encode(responsesRequest)
-
-        // Log request in verbose mode (silent by default)
 
         let (data, response) = try await self.session.data(for: urlRequest)
 
@@ -200,16 +191,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             let encoder = JSONEncoder()
             encoder.outputFormatting = .prettyPrinted
             req.httpBody = try? encoder.encode(responsesRequest)
-
-            // Debug logging only when explicitly enabled
-            if ProcessInfo.processInfo.environment["DEBUG_OPENAI"] != nil {
-                print("🟢 DEBUG OpenAI Responses API Request to \(url.absoluteString):")
-                print("   Model: \(responsesRequest.model)")
-                print("   Tools count: \(responsesRequest.tools?.count ?? 0)")
-                if let toolNames = responsesRequest.tools?.compactMap({ $0.function?.name }) {
-                    print("   Tool names: \(toolNames.joined(separator: ", "))")
-                }
-            }
 
             return req
         }()
@@ -411,10 +392,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         }
 
         let jsonString = String(line.dropFirst(6))
-        if ProcessInfo.processInfo.environment["DEBUG_TACHIKOMA_STREAM"] != nil {
-            Self.debugLog("raw stream: \(jsonString)")
-        }
-
         if jsonString == "[DONE]" {
             throw Self.responsesStreamMissingTerminalError()
         }
@@ -429,10 +406,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
                 let eventType = event["type"] as? String else
             {
                 return false
-            }
-
-            if ProcessInfo.processInfo.environment["DEBUG_TACHIKOMA"] != nil {
-                Self.debugLog("event: \(eventType) payload: \(event)")
             }
 
             switch eventType {
@@ -661,10 +634,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         let inputMessages = codex ? request.messages.filter { $0.role != .system } : request.messages
         let messages = try self.sanitizeInputs(self.convertMessages(inputMessages, codex: codex))
 
-        // Convert tools if present
-        let tools = try request.tools?.compactMap { tool in
-            try self.convertTool(tool)
-        }
+        let tools = try request.tools?.map(self.convertTool)
 
         // Get validated settings and provider options
         let validatedSettings = request.settings.validated(for: .openai(self.model))
@@ -672,7 +642,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
 
         // Determine reasoning configuration
         let reasoning: ReasoningConfig?
-        if Self.isReasoningModel(self.model) || Self.isGPT5Model(self.model) {
+        if Self.isGPT5Model(self.model) {
             if codex, openaiOptions?.reasoningEffort == nil {
                 reasoning = nil
             } else {
@@ -721,7 +691,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         }
 
         let hasTools = tools?.isEmpty == false
-        let responsesRequest = OpenAIResponsesRequest(
+        return OpenAIResponsesRequest(
             model: self.modelId,
             input: messages,
             temperature: validatedSettings.temperature,
@@ -739,19 +709,9 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             serviceTier: nil,
             include: codex ? ["reasoning.encrypted_content"] : nil,
             reasoning: reasoning,
-            truncation: !codex && Self.isReasoningModel(self.model) ? "auto" : nil,
+            truncation: nil,
             stream: streaming || codex,
         )
-
-        if
-            ProcessInfo.processInfo.environment["DEBUG_TACHIKOMA_STREAM"] != nil,
-            let data = try? JSONEncoder().encode(responsesRequest),
-            let jsonString = String(data: data, encoding: .utf8)
-        {
-            Self.debugLog("request payload: \(jsonString)")
-        }
-
-        return responsesRequest
     }
 
     private func codexInstructions(from messages: [ModelMessage]) -> String {
@@ -920,7 +880,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
                     let imageRef = ResponsesContentPart.ImageURL(url: dataURL, detail: "auto")
                     parts.append(ResponsesContentPart(type: "input_image", text: nil, imageUrl: imageRef))
                 case let .toolResult(result):
-                    let rendered = self.convertToolResultToString(result.result)
+                    let rendered = result.result.openAIToolOutput
                     if !rendered.isEmpty {
                         parts.append(ResponsesContentPart(type: "input_text", text: rendered, imageUrl: nil))
                     }
@@ -932,7 +892,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
             let aggregated = message.content.compactMap { segment -> String? in
                 switch segment {
                 case let .toolResult(result):
-                    let rendered = self.convertToolResultToString(result.result)
+                    let rendered = result.result.openAIToolOutput
                     return rendered.isEmpty ? nil : rendered
                 case let .text(text):
                     return text.isEmpty ? nil : text
@@ -964,47 +924,13 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
     private func makeFunctionCallOutput(_ result: AgentToolResult) -> ResponsesInputItem.FunctionCallOutput? {
         // OpenAI Responses API requires a tool output for every function call.
         // Some tools succeed with an empty stdout/result (e.g. file writes), so ensure we still emit a payload.
-        let outputText = self.convertToolResultToString(result.result)
+        let outputText = result.result.openAIToolOutput
         let safeOutput = outputText.isEmpty ? "ok" : outputText
 
         return ResponsesInputItem.FunctionCallOutput(
             callId: result.toolCallId,
             output: safeOutput,
         )
-    }
-
-    private func convertToolResultToString(_ result: AnyAgentToolValue) -> String {
-        if result.isNull {
-            return "null"
-        } else if let value = result.boolValue {
-            return String(value)
-        } else if let value = result.intValue {
-            return String(value)
-        } else if let value = result.doubleValue {
-            return String(value)
-        } else if let value = result.stringValue {
-            return value
-        } else if let array = result.arrayValue {
-            // Convert array to JSON string
-            if
-                let data = try? JSONEncoder().encode(array),
-                let jsonString = String(data: data, encoding: .utf8)
-            {
-                return jsonString
-            }
-            return "[]"
-        } else if let dict = result.objectValue {
-            // Convert object to JSON string
-            if
-                let data = try? JSONEncoder().encode(dict),
-                let jsonString = String(data: data, encoding: .utf8)
-            {
-                return jsonString
-            }
-            return "{}"
-        } else {
-            return "unknown"
-        }
     }
 
     private func encodeToolCallArguments(_ arguments: [String: AnyAgentToolValue]) -> String? {
@@ -1033,18 +959,7 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         // Keep rejecting unknown root arguments without opting into the provider's recursive strict-schema dialect.
         parameters["additionalProperties"] = false
 
-        return ResponsesTool(
-            name: tool.name,
-            type: "function",
-            description: tool.description,
-            parameters: parameters,
-            inputSchema: nil,
-            // AgentToolParameters represents optional fields by omitting them from `required`.
-            // Responses otherwise attempts to normalize omitted strictness into strict mode,
-            // where every property becomes required and optionals must explicitly allow null.
-            strict: false,
-            function: nil,
-        )
+        return ResponsesTool(name: tool.name, description: tool.description, parameters: parameters)
     }
 
     static func convertToProviderResponse(_ response: OpenAIResponsesResponse) throws -> ProviderResponse {
@@ -1195,44 +1110,10 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
     }
 
     private static func convertToolCall(_ toolCall: OpenAIResponsesResponse.ResponsesToolCall) -> AgentToolCall? {
-        if
-            ProcessInfo.processInfo.arguments.contains("--verbose") ||
-            ProcessInfo.processInfo.arguments.contains("-v")
-        {
-            print("DEBUG: Tool call \(toolCall.function.name) raw arguments: \(toolCall.function.arguments)")
-        }
-
-        guard
-            let argumentsJSON = toolCall.function.arguments.data(using: .utf8),
-            let jsonObject = try? JSONSerialization.jsonObject(with: argumentsJSON) as? [String: Any] else
-        {
-            return nil
-        }
-
-        var arguments: [String: AnyAgentToolValue] = [:]
-        for (key, value) in jsonObject {
-            do {
-                arguments[key] = try AnyAgentToolValue.fromJSON(value)
-            } catch {
-                continue
-            }
-        }
-
-        return AgentToolCall(
-            id: toolCall.id,
-            name: toolCall.function.name,
-            arguments: arguments,
-        )
+        self.makeToolCall(id: toolCall.id, name: toolCall.function.name, argumentsJSON: toolCall.function.arguments)
     }
 
     private static func makeToolCall(id: String, name: String, argumentsJSON: String) -> AgentToolCall? {
-        if
-            ProcessInfo.processInfo.arguments.contains("--verbose") ||
-            ProcessInfo.processInfo.arguments.contains("-v")
-        {
-            print("DEBUG: Streaming tool call \(name) raw arguments: \(argumentsJSON)")
-        }
-
         guard
             let data = argumentsJSON.data(using: .utf8),
             let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else
@@ -1250,26 +1131,6 @@ public final class OpenAIResponsesProvider: ModelProvider, ResponseCacheSafetyPr
         }
 
         return AgentToolCall(id: id, name: name, arguments: arguments)
-    }
-
-    private static func debugLog(_ message: String) {
-        guard ProcessInfo.processInfo.environment["DEBUG_TACHIKOMA_STREAM"] != nil else { return }
-        let formatted = "🔵 DEBUG \(message)\n"
-        if let data = formatted.data(using: .utf8) {
-            if FileManager.default.fileExists(atPath: Self.debugLogURL.path) {
-                if let handle = try? FileHandle(forWritingTo: Self.debugLogURL) {
-                    handle.seekToEndOfFile()
-                    handle.write(data)
-                    try? handle.close()
-                }
-            } else {
-                try? data.write(to: Self.debugLogURL)
-            }
-        }
-    }
-
-    private static func isReasoningModel(_: LanguageModel.OpenAI) -> Bool {
-        false
     }
 
     private static func isGPT5Model(_ model: LanguageModel.OpenAI) -> Bool {

@@ -21,7 +21,6 @@ public final class AzureOpenAIProvider: ModelProvider {
     private let authHeaderValuePrefix: String
     private let resolvedAPIKey: String
     private let resolvedBaseURL: String
-    private let configuration: TachikomaConfiguration
     private let session: URLSession
 
     public init(
@@ -33,7 +32,6 @@ public final class AzureOpenAIProvider: ModelProvider {
         session: URLSession = .shared,
     ) throws {
         self.modelId = deploymentId
-        self.configuration = configuration
         self.session = session
 
         // Base URL resolution: explicit endpoint > configured base > env endpoint > resource name

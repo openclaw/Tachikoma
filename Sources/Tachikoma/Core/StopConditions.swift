@@ -312,50 +312,26 @@ public actor RepetitionStopCondition: StopCondition {
     public func shouldStop(text _: String, delta: String?) async -> Bool {
         guard let delta, !delta.isEmpty else { return false }
 
-        // Add new chunk
         self.recentChunks.append(delta)
-
-        // Keep only recent chunks (use windowSize for the window)
-        while self.recentChunks.joined().count > self.windowSize, self.recentChunks.count > 1 {
+        while self.recentChunks.count > 1, self.recentChunks.joined().count > self.windowSize {
             self.recentChunks.removeFirst()
         }
 
-        // Check for repetition
-        guard self.recentChunks.count >= 2 else { return false }
-
-        // Check if the last chunk is exactly the same as any previous chunk
-        let lastChunk = self.recentChunks.last!
         let priorChunks = self.recentChunks.dropLast()
-        let exactMatchCount = priorChunks.count { $0 == lastChunk }
-
-        // For exact repetition: if we see the same chunk twice in a row, it's repetition
-        if exactMatchCount >= 1 {
+        if priorChunks.contains(delta) {
             return true
         }
+        guard priorChunks.count >= 2 else { return false }
 
-        // Also check for high similarity with flexible threshold
-        let similarCount = priorChunks.count { self.similarity($0, lastChunk) >= self.threshold }
-
-        // Stop if more than half of recent chunks are similar
-        return priorChunks.count >= 2 && Double(similarCount) / Double(priorChunks.count) > 0.5
-    }
-
-    private func similarity(_ s1: String, _ s2: String) -> Double {
-        guard !s1.isEmpty, !s2.isEmpty else { return 0 }
-
-        // If strings are exactly the same, return 1.0
-        if s1 == s2 {
-            return 1.0
+        // Compare character sets using Jaccard similarity. Every retained chunk is nonempty.
+        let current = Set(delta)
+        let similarCount = priorChunks.count { chunk in
+            let previous = Set(chunk)
+            let overlap = previous.intersection(current).count
+            let total = previous.count + current.count - overlap
+            return Double(overlap) / Double(total) >= self.threshold
         }
-
-        // Calculate Jaccard similarity based on characters
-        let set1 = Set(s1)
-        let set2 = Set(s2)
-        let intersection = set1.intersection(set2).count
-        let union = set1.union(set2).count
-
-        guard union > 0 else { return 0 }
-        return Double(intersection) / Double(union)
+        return similarCount > priorChunks.count / 2
     }
 
     public func reset() async {

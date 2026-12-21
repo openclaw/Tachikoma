@@ -11,7 +11,6 @@ public final class MistralProvider: ModelProvider {
     public let apiKey: String?
     public let capabilities: ModelCapabilities
 
-    private let model: LanguageModel.Mistral
     private let session: URLSession
 
     public init(
@@ -19,7 +18,6 @@ public final class MistralProvider: ModelProvider {
         configuration: TachikomaConfiguration,
         session: URLSession = .shared,
     ) throws {
-        self.model = model
         self.modelId = model.rawValue
         self.baseURL = configuration.getBaseURL(for: .mistral) ?? "https://api.mistral.ai/v1"
         self.session = session

@@ -83,11 +83,6 @@ public final class AudioRecorder: ObservableObject, AudioRecorderProtocol {
     private var pausedDuration: TimeInterval = 0
     private var pauseStartTime: Date?
 
-    // Audio format settings
-    private let sampleRate: Double = 44100
-    private let channels: AVAudioChannelCount = 1
-    private let bitDepth: Int = 16
-
     /// Maximum recording duration (5 minutes by default)
     public var maxRecordingDuration: TimeInterval = 300
 

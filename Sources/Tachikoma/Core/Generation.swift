@@ -1153,8 +1153,10 @@ public func streamObject<T: Codable & Sendable>(
                         if delta.finishReason == .contentFilter {
                             throw TachikomaError.apiError("Response was blocked by the provider content filter")
                         }
-                        try publishCompleteObject(allowLastValidObjectFallback: delta.finishReason == .stop || delta
-                            .finishReason == nil)
+                        try publishCompleteObject(
+                            allowLastValidObjectFallback: delta.finishReason == .stop || delta
+                                .finishReason == nil,
+                        )
                     }
                 }
 
@@ -1198,7 +1200,7 @@ public func streamObject<T: Codable & Sendable>(
 }
 
 /// Attempt to parse a partial JSON object by fixing common issues
-private func attemptPartialParse<T: Codable>(_: T.Type, from json: String) -> T? {
+func attemptPartialParse<T: Codable>(_: T.Type, from json: String) -> T? {
     // Try various strategies to parse partial JSON
     let strategies = [
         json, // Original
@@ -1420,108 +1422,46 @@ extension [ModelMessage] {
         -> [ModelMessage]
     {
         if let target = model.ollamaReasoningReplayTarget(provider: provider) {
-            var sanitized: [ModelMessage] = []
-            for message in self {
-                if message.isSyntheticReasoningBoundary {
-                    if sanitized.last?.channel == .thinking {
-                        sanitized.append(message)
-                    }
-                    continue
-                }
-                guard message.channel == .thinking else {
-                    sanitized.append(message)
-                    continue
-                }
-                guard message.hasOllamaThinkingReplayMetadata else {
-                    continue
-                }
-                if target.matches(message.metadata?.customData ?? [:]) {
-                    sanitized.append(message)
-                }
+            return self.replayingThinking {
+                $0.hasOllamaThinkingReplayMetadata && target.matches($0.metadata?.customData ?? [:])
             }
-            return sanitized
         }
-
         if let target = model.anthropicThinkingReplayTarget(configuration: configuration) {
-            var sanitized: [ModelMessage] = []
-            for message in self {
-                if message.isSyntheticReasoningBoundary {
-                    if sanitized.last?.channel == .thinking {
-                        sanitized.append(message)
-                    }
-                    continue
+            return self.replayingThinking { message in
+                guard !message.hasOpenRouterReasoningReplayMetadata else { return false }
+                let metadata = message.metadata?.customData ?? [:]
+                guard let producer = metadata["anthropic.thinking.model"] else {
+                    return target.allowsLegacyUnknown && metadata["anthropic.thinking.type"] != nil
                 }
-                guard message.channel == .thinking else {
-                    sanitized.append(message)
-                    continue
-                }
-                guard !message.hasOpenRouterReasoningReplayMetadata else {
-                    continue
-                }
-                guard let producerModel = message.metadata?.customData?["anthropic.thinking.model"] else {
-                    if
-                        target.allowsLegacyUnknown,
-                        message.metadata?.customData?["anthropic.thinking.type"] != nil
-                    {
-                        sanitized.append(message)
-                    }
-                    continue
-                }
-                let customData = message.metadata?.customData ?? [:]
-                if producerModel == target.modelId, target.matches(customData) {
-                    sanitized.append(message)
-                }
+                return producer == target.modelId && target.matches(metadata)
             }
-            return sanitized
         }
-
         if let target = model.openRouterReasoningReplayTarget(configuration: configuration) {
-            var sanitized: [ModelMessage] = []
-            for message in self {
-                if message.isSyntheticReasoningBoundary {
-                    if sanitized.last?.channel == .thinking {
-                        sanitized.append(message)
-                    }
-                    continue
-                }
-                guard message.channel == .thinking else {
-                    sanitized.append(message)
-                    continue
-                }
-                guard message.hasOpenRouterReasoningReplayMetadata else {
-                    continue
-                }
-                if target.matches(message.metadata?.customData ?? [:]) {
-                    sanitized.append(message)
-                }
+            return self.replayingThinking {
+                $0.hasOpenRouterReasoningReplayMetadata && target.matches($0.metadata?.customData ?? [:])
             }
-            return sanitized
         }
-
         if let target = model.kimiReasoningReplayTarget(configuration: configuration) {
-            var sanitized: [ModelMessage] = []
-            for message in self {
-                if message.isSyntheticReasoningBoundary {
-                    if sanitized.last?.channel == .thinking {
-                        sanitized.append(message)
-                    }
-                    continue
-                }
-                guard message.channel == .thinking else {
-                    sanitized.append(message)
-                    continue
-                }
-                guard message.hasKimiReasoningReplayMetadata else {
-                    continue
-                }
-                if target.matches(message.metadata?.customData ?? [:]) {
-                    sanitized.append(message)
-                }
+            return self.replayingThinking {
+                $0.hasKimiReasoningReplayMetadata && target.matches($0.metadata?.customData ?? [:])
             }
-            return sanitized
         }
-
         return self.filter { !$0.isSyntheticReasoningBoundary && $0.channel != .thinking }
+    }
+
+    private func replayingThinking(_ matches: (ModelMessage) -> Bool) -> [ModelMessage] {
+        var result: [ModelMessage] = []
+        for message in self {
+            // A synthetic boundary belongs to the last retained thinking block.
+            if message.isSyntheticReasoningBoundary {
+                if result.last?.channel == .thinking {
+                    result.append(message)
+                }
+            } else if message.channel != .thinking || matches(message) {
+                result.append(message)
+            }
+        }
+        return result
     }
 }
 

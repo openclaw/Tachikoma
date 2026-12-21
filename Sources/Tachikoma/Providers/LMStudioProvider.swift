@@ -252,9 +252,9 @@ public actor LMStudioProvider: ModelProvider {
                                 continuation.yield(delta)
                             }
                             let emittedTools = try emitCompletedToolCalls(finishReason: choice.finish_reason)
-                            continuation
-                                .yield(.done(finishReason: emittedTools ? .toolCalls : self
-                                        .mapFinishReason(choice.finish_reason)))
+                            let reason = emittedTools ? FinishReason.toolCalls : self
+                                .mapFinishReason(choice.finish_reason)
+                            continuation.yield(.done(finishReason: reason))
                             continuation.finish()
                             return
                         }

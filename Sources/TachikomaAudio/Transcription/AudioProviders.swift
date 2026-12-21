@@ -249,18 +249,14 @@ public struct AudioConfiguration {
 
 // MARK: - Provider Base Classes (Stubs)
 
-// These are placeholder implementations that need to be filled in with actual API calls
-
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 public final class OpenAITranscriptionProvider: TranscriptionProvider {
     public let modelId: String
     public let capabilities: TranscriptionCapabilities
 
-    private let model: TranscriptionModel.OpenAI
     let apiKey: String
 
     public init(model: TranscriptionModel.OpenAI, configuration: TachikomaConfiguration) throws {
-        self.model = model
         self.modelId = model.rawValue
 
         guard let key = AudioConfiguration.getAPIKey(for: "openai", configuration: configuration) else {
@@ -288,11 +284,9 @@ public final class OpenAISpeechProvider: SpeechProvider {
     public let modelId: String
     public let capabilities: SpeechCapabilities
 
-    private let model: SpeechModel.OpenAI
     let apiKey: String
 
     public init(model: SpeechModel.OpenAI, configuration: TachikomaConfiguration) throws {
-        self.model = model
         self.modelId = model.rawValue
 
         guard let key = AudioConfiguration.getAPIKey(for: "openai", configuration: configuration) else {
@@ -380,8 +374,10 @@ public final class GroqTranscriptionProvider: TranscriptionProvider {
             for granularity in request.timestampGranularities {
                 formData.append("--\(boundary)\r\n".utf8Data())
                 formData
-                    .append("Content-Disposition: form-data; name=\"timestamp_granularities[]\"\r\n\r\n"
-                        .utf8Data())
+                    .append(
+                        "Content-Disposition: form-data; name=\"timestamp_granularities[]\"\r\n\r\n"
+                            .utf8Data(),
+                    )
                 formData.append("\(granularity.rawValue)\r\n".utf8Data())
             }
         }
@@ -687,10 +683,7 @@ public final class MockTranscriptionProvider: TranscriptionProvider {
     public let modelId: String
     public let capabilities: TranscriptionCapabilities
 
-    private let model: TranscriptionModel
-
     public init(model: TranscriptionModel) {
-        self.model = model
         self.modelId = model.modelId
 
         // Set capabilities based on the model
@@ -769,10 +762,7 @@ public final class MockSpeechProvider: SpeechProvider {
     public let modelId: String
     public let capabilities: SpeechCapabilities
 
-    private let model: SpeechModel
-
     public init(model: SpeechModel) {
-        self.model = model
         self.modelId = model.modelId
 
         // Set capabilities based on the model

@@ -475,7 +475,6 @@ final class CacheEntry: @unchecked Sendable {
     let ttl: TimeInterval?
     let priority: CachePriority
 
-    private(set) var lastAccessedAt: Date
     private(set) var accessCount: Int
 
     init(
@@ -487,12 +486,10 @@ final class CacheEntry: @unchecked Sendable {
         self.createdAt = Date()
         self.ttl = ttl
         self.priority = priority
-        self.lastAccessedAt = Date()
         self.accessCount = 0
     }
 
     func recordAccess() {
-        self.lastAccessedAt = Date()
         self.accessCount += 1
     }
 

@@ -181,7 +181,7 @@ struct StdioTransportLifecycleTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func `Client never publishes connected state when child exits during tool discovery`() async throws {
+    func `Client never publishes connected state when child exits during tool discovery`() async {
         let client = MCPClient(
             name: "stdio-discovery-eof",
             config: MCPServerConfig(

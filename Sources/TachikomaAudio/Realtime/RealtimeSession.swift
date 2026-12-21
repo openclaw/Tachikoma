@@ -49,9 +49,6 @@ public final class RealtimeSession {
     private var receiveTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
 
-    /// Event processing queue
-    private let eventQueue = DispatchQueue(label: "com.tachikoma.realtime.events", qos: .userInitiated)
-
     // MARK: - Initialization
 
     public init(

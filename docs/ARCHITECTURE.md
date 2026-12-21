@@ -27,7 +27,7 @@ Adapters live under `Sources/Tachikoma/Providers`. Hosted OpenAI-compatible serv
 
 `AsyncThrowingStream` is an event-delivery mechanism, not a guarantee of bounded buffering or producer backpressure. Owners of background tasks must cancel them when the consumer terminates. Some models buffer text until terminal status so a refusal can discard it safely; consult the provider's capabilities and `GenerationSettings.streamBuffering`.
 
-Compatible streaming request construction does not print endpoint/model metadata or request previews. The former `DEBUG_OPENAI` request dump is removed; hosts own presentation of the returned deltas. This does not change separate verbose-generation or response-decoding diagnostics.
+Streaming and non-streaming compatible requests share one encoder. It never prints the request body, including when the host passes `--verbose` or `-v` or sets `DEBUG_OPENAI`. Responses and Anthropic adapters also leave presentation of request bodies, tool arguments and stream events to the host. Responses no longer writes a debug file.
 
 Non-streaming compatible responses decode tool arguments as complete JSON objects, preserving recursive values and the explicit empty-string no-argument form. Calls are returned only for `tool_calls`, `stop`, or an omitted finish reason. Truncated, filtered, and unknown terminals retain their text, usage, and finish reason without tool calls. Malformed argument objects are omitted individually, preserving the existing non-streaming partial-response behavior.
 

@@ -237,7 +237,7 @@ struct EmbeddingsAPITests {
     }
 
     @Test
-    func `EmbeddingProviderFactory produces expected providers`() throws {
+    func `EmbeddingProviderFactory produces expected providers`() async throws {
         let configuration = TachikomaConfiguration()
 
         let openAIProvider = try EmbeddingProviderFactory.createProvider(
@@ -246,17 +246,15 @@ struct EmbeddingsAPITests {
         )
         #expect(openAIProvider is OpenAIEmbeddingProvider)
 
-        let cohereProvider = try EmbeddingProviderFactory.createProvider(
-            for: .cohere(.english3),
-            configuration: configuration,
-        )
-        #expect(cohereProvider is CohereEmbeddingProvider)
-
-        let voyageProvider = try EmbeddingProviderFactory.createProvider(
-            for: .voyage(.voyage2),
-            configuration: configuration,
-        )
-        #expect(voyageProvider is VoyageEmbeddingProvider)
+        let unsupported: [(EmbeddingModel, String)] = [(.cohere(.english3), "Cohere"), (.voyage(.voyage2), "Voyage")]
+        for (model, name) in unsupported {
+            do {
+                _ = try await generateEmbedding(model: model, input: .text("test"), configuration: configuration)
+                Issue.record("Expected unsupported embedding provider")
+            } catch let TachikomaError.unsupportedOperation(message) {
+                #expect(message == "\(name) embeddings not yet implemented")
+            }
+        }
 
         do {
             _ = try EmbeddingProviderFactory.createProvider(for: .custom("experimental"), configuration: configuration)

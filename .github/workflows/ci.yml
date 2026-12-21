@@ -49,7 +49,7 @@ jobs:
 
       - name: Install Swift ${{ matrix.swift }}
         if: runner.os == 'Linux'
-        uses: SwiftyLab/setup-swift@9014d4136569075c696d4151c7810ecde8712907 # v1.14.1
+        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
         with:
           swift-version: ${{ matrix.swift }}
 

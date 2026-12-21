@@ -378,23 +378,6 @@ public final class AnthropicProvider: ModelProvider {
     public func generateText(request: ProviderRequest) async throws -> ProviderResponse {
         let urlRequest = try self.makeURLRequest(for: request, stream: false)
 
-        // Debug logging only when explicitly enabled
-        let tachikomaConfig = TachikomaConfiguration.current
-        if ProcessInfo.processInfo.environment["DEBUG_ANTHROPIC"] != nil || tachikomaConfig.verbose {
-            if
-                let requestData = urlRequest.httpBody,
-                let jsonString = String(data: requestData, encoding: .utf8)
-            {
-                print("DEBUG AnthropicProvider: Request JSON (tools count: \(request.tools?.count ?? 0)):")
-                // Only print the first part to avoid flooding
-                let preview = String(jsonString.prefix(2000))
-                print(preview)
-                if jsonString.count > 2000 {
-                    print("... (truncated, total \(jsonString.count) chars)")
-                }
-            }
-        }
-
         let (data, response) = try await self.urlSession.data(for: urlRequest)
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -414,14 +397,6 @@ public final class AnthropicProvider: ModelProvider {
 
         let decoder = JSONDecoder()
         let anthropicResponse = try decoder.decode(AnthropicMessageResponse.self, from: data)
-
-        // Debug: Print the response when verbose
-        if TachikomaConfiguration.current.verbose {
-            if let jsonString = String(data: data, encoding: .utf8) {
-                print("DEBUG: Anthropic response JSON:")
-                print(jsonString)
-            }
-        }
 
         let text = anthropicResponse.content.compactMap { content in
             switch content {
@@ -626,48 +601,6 @@ public final class AnthropicProvider: ModelProvider {
 
         let urlRequest = try self.makeURLRequest(for: request, stream: true)
 
-        // Debug logging only when explicitly enabled
-        let config = TachikomaConfiguration.current
-        if
-            ProcessInfo.processInfo.environment["DEBUG_ANTHROPIC"] != nil ||
-            config.verbose
-        {
-            print("\n🔴 DEBUG AnthropicProvider.streamText called with:")
-            print("   Model: \(self.modelId)")
-            print("   Tools count: \(request.tools?.count ?? 0)")
-            if let tools = request.tools {
-                print("   Tool names: \(tools.map(\.name).joined(separator: ", "))")
-            }
-            print("   Messages: \(request.messages.count)")
-
-            // Debug: Log the actual messages being sent
-            for (idx, msg) in request.messages.enumerated() {
-                print("   Message \(idx): role=\(msg.role)")
-                for content in msg.content {
-                    switch content {
-                    case let .text(text):
-                        print("     - text: \(text.prefix(100))...")
-                    case let .toolCall(call):
-                        print("     - tool_call: id=\(call.id), name=\(call.name)")
-                    case let .toolResult(result):
-                        print("     - tool_result: tool_call_id=\(result.toolCallId)")
-                    default:
-                        print("     - other content")
-                    }
-                }
-            }
-
-            // Debug: Show first 2000 chars of JSON request
-            if
-                let requestData = urlRequest.httpBody,
-                let jsonString = String(data: requestData, encoding: .utf8)
-            {
-                print("\n🔴 Anthropic Request JSON (first 2000 chars):")
-                print(jsonString.prefix(2000))
-            }
-        }
-
-        // Use URLSession's bytes API for proper streaming
         #if canImport(FoundationNetworking)
         // Linux buffers the body; the async API still propagates cancellation.
         let (data, response) = try await self.urlSession.data(for: urlRequest)

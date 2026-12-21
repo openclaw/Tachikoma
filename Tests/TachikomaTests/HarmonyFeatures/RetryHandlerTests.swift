@@ -190,7 +190,7 @@ struct RetryHandlerTests {
     }
 
     @Test
-    func `RetryHandler execute exhausts retries`() async throws {
+    func `RetryHandler execute exhausts retries`() async {
         let policy = RetryPolicy(
             maxAttempts: 2,
             baseDelay: 0.01,
@@ -210,7 +210,7 @@ struct RetryHandlerTests {
     }
 
     @Test
-    func `RetryHandler execute with non-retryable error`() async throws {
+    func `RetryHandler execute with non-retryable error`() async {
         let handler = RetryHandler()
         let callCounter = CallCounter()
 

@@ -81,7 +81,7 @@ struct MinimalModernAPITests {
     }
 
     @Test
-    func `Agent stream rejects explicit execution default`() async throws {
+    func `Agent stream rejects explicit execution default`() async {
         let agent = Agent(name: "test", instructions: "test", model: .default, context: ())
 
         await #expect(throws: TachikomaError.self) {
@@ -90,7 +90,7 @@ struct MinimalModernAPITests {
     }
 
     @Test
-    func `Agent stream rejects nonstreaming model after mutation`() async throws {
+    func `Agent stream rejects nonstreaming model after mutation`() async {
         let agent = Agent(name: "test", instructions: "test", context: ())
         agent.model = .anthropic(.fable5)
 
@@ -422,7 +422,7 @@ extension MinimalModernAPITests {
     }
 
     @Test
-    func `Agent stream rejects non-streaming model before mutating conversation`() async throws {
+    func `Agent stream rejects non-streaming model before mutating conversation`() async {
         let agent = Agent(
             name: "test",
             instructions: "test",

@@ -86,8 +86,8 @@ public struct ModelSelector {
             if provider == "ollama" {
                 // Ollama is an open registry: pass unknown names through as custom
                 // model ids instead of gating on the known-model list.
-                return .ollama(self
-                    .parseOllamaModel(qualified.model.lowercased()) ?? .custom(qualified.model.lowercased()))
+                let id = qualified.model.lowercased()
+                return .ollama(self.parseOllamaModel(id) ?? .custom(id))
             }
             if !["ollama", "lmstudio", "lm-studio"].contains(provider) {
                 return .openRouter(modelId: normalized)

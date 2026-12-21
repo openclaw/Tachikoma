@@ -142,7 +142,7 @@ struct DynamicToolsTests {
     }
 
     @Test
-    func `DynamicToolRegistry rejects ambiguous names before execution`() async throws {
+    func `DynamicToolRegistry rejects ambiguous names before execution`() async {
         let firstProvider = TestDynamicToolProvider(toolNames: ["shared"], resultPrefix: "first")
         let secondProvider = TestDynamicToolProvider(toolNames: ["shared"], resultPrefix: "second")
         let registry = DynamicToolRegistry()
@@ -245,7 +245,7 @@ struct DynamicToolsTests {
     }
 
     @Test
-    func `CompositeDynamicToolProvider rejects ambiguous names`() async throws {
+    func `CompositeDynamicToolProvider rejects ambiguous names`() async {
         let firstProvider = TestDynamicToolProvider(toolNames: ["shared"], resultPrefix: "first")
         let secondProvider = TestDynamicToolProvider(toolNames: ["shared"], resultPrefix: "second")
         let provider = CompositeDynamicToolProvider(providers: [firstProvider, secondProvider])

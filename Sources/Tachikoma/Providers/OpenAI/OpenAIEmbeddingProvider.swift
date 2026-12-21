@@ -4,28 +4,11 @@ import FoundationNetworking
 #endif
 
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct OpenAIEmbeddingProvider: EmbeddingProvider, ModelProvider {
+struct OpenAIEmbeddingProvider: EmbeddingProvider {
     let model: EmbeddingModel.OpenAIEmbedding
     let apiKey: String?
     let baseURL: String?
     var session: URLSession = .shared
-
-    var modelId: String {
-        self.model.rawValue
-    }
-
-    var capabilities: ModelCapabilities {
-        ModelCapabilities()
-    }
-
-    /// ModelProvider conformance (not used for embeddings)
-    func generateText(request _: ProviderRequest) async throws -> ProviderResponse {
-        throw TachikomaError.unsupportedOperation("Text generation not supported for embedding models")
-    }
-
-    func streamText(request _: ProviderRequest) async throws -> AsyncThrowingStream<TextStreamDelta, Error> {
-        throw TachikomaError.unsupportedOperation("Streaming not supported for embedding models")
-    }
 
     /// Call OpenAI's embeddings endpoint and translate the response into Tachikoma's embedding result.
     func generateEmbedding(request: EmbeddingRequest) async throws -> EmbeddingResult {
@@ -115,65 +98,10 @@ struct OpenAIEmbeddingProvider: EmbeddingProvider, ModelProvider {
     }
 }
 
-/// Placeholder providers for other services
-@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct CohereEmbeddingProvider: EmbeddingProvider, ModelProvider {
-    let model: EmbeddingModel.CohereEmbedding
-    let apiKey: String?
-
-    var modelId: String {
-        self.model.rawValue
-    }
-
-    var baseURL: String? {
-        nil
-    }
-
-    var capabilities: ModelCapabilities {
-        ModelCapabilities()
-    }
-
-    /// ModelProvider conformance (not used for embeddings)
-    func generateText(request _: ProviderRequest) async throws -> ProviderResponse {
-        throw TachikomaError.unsupportedOperation("Text generation not supported for embedding models")
-    }
-
-    func streamText(request _: ProviderRequest) async throws -> AsyncThrowingStream<TextStreamDelta, Error> {
-        throw TachikomaError.unsupportedOperation("Streaming not supported for embedding models")
-    }
+struct UnsupportedEmbeddingProvider: EmbeddingProvider {
+    let name: String
 
     func generateEmbedding(request _: EmbeddingRequest) async throws -> EmbeddingResult {
-        throw TachikomaError.unsupportedOperation("Cohere embeddings not yet implemented")
-    }
-}
-
-@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct VoyageEmbeddingProvider: EmbeddingProvider, ModelProvider {
-    let model: EmbeddingModel.VoyageEmbedding
-    let apiKey: String?
-
-    var modelId: String {
-        self.model.rawValue
-    }
-
-    var baseURL: String? {
-        nil
-    }
-
-    var capabilities: ModelCapabilities {
-        ModelCapabilities()
-    }
-
-    /// ModelProvider conformance (not used for embeddings)
-    func generateText(request _: ProviderRequest) async throws -> ProviderResponse {
-        throw TachikomaError.unsupportedOperation("Text generation not supported for embedding models")
-    }
-
-    func streamText(request _: ProviderRequest) async throws -> AsyncThrowingStream<TextStreamDelta, Error> {
-        throw TachikomaError.unsupportedOperation("Streaming not supported for embedding models")
-    }
-
-    func generateEmbedding(request _: EmbeddingRequest) async throws -> EmbeddingResult {
-        throw TachikomaError.unsupportedOperation("Voyage embeddings not yet implemented")
+        throw TachikomaError.unsupportedOperation("\(self.name) embeddings not yet implemented")
     }
 }

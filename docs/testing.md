@@ -10,7 +10,7 @@ This runs the unit and mocked provider suites without API keys or external servi
 
 CI runs the complete suite on the `xcode-27` macOS runner with Xcode 27's bundled Swift 6.4 toolchain and a macOS 14 deployment target. Linux covers both Swift 6.2.4 and Swift 6.4.0. Its Linux job retains two platform exclusions, `OpenAIAudioProviderTests` and `ProviderEndToEndTests`, because FoundationNetworking's URLProtocol implementation cannot host those fixtures. No credentialed provider tests belong in the default CI run.
 
-On macOS, `scripts/test-compatible-stream-output.sh` additionally runs one exact, discovered compatible-provider fixture in child test processes with the former debug environment switch absent and present. It asserts nonempty functional test results and rejects synthetic request markers in both captured output streams. The fixture checks request encoding, ordered text/tool events and terminal stopping with a session-local URLProtocol; no live provider is contacted, and stdout is not redirected inside the parallel test process.
+On macOS, `scripts/test-compatible-stream-output.sh` checks captured output from isolated Swift Testing processes. It exercises compatible streaming with the former debug switches unset and set, plus verbose OpenAI-compatible, Responses and Anthropic calls. Mock sessions verify the request body, stop sequences and tool handling. The script fails if a fixture skips or prints a request preview.
 
 Compatible tool-stream fixtures exercise the public provider with empty/absent initial argument fragments, interleaved
 calls, terminal gating, malformed records and incomplete batches. Platform-independent accumulator tests cover recursive

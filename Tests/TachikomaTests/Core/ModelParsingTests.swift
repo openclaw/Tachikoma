@@ -404,7 +404,7 @@ struct ModelParsingTests {
     }
 
     @Test
-    func `ModelSelector rejects legacy OpenAI before Ollama fallback`() throws {
+    func `ModelSelector rejects legacy OpenAI before Ollama fallback`() {
         if #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) {
             for model in ["gpt-4o", "gpt-4.1", "gpt-3.5-turbo", "o4-mini", "o3-mini", "gpt-5.2"] {
                 #expect(throws: ModelValidationError.self) {
@@ -415,7 +415,7 @@ struct ModelParsingTests {
     }
 
     @Test
-    func `ModelSelector rejects Claude 3 before Ollama fallback`() throws {
+    func `ModelSelector rejects Claude 3 before Ollama fallback`() {
         if #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) {
             #expect(throws: ModelValidationError.self) {
                 _ = try ModelSelector.parseModel("claude-3-sonnet")

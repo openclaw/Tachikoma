@@ -8,8 +8,6 @@ public final class GrokProvider: ModelProvider {
     public let apiKey: String?
     public let capabilities: ModelCapabilities
 
-    private let model: LanguageModel.Grok
-
     public init(model: LanguageModel.Grok, configuration: TachikomaConfiguration) throws {
         let modelId = model.modelId
         guard !Self.requiresResponsesAPIRouting(modelId) else {
@@ -18,7 +16,6 @@ public final class GrokProvider: ModelProvider {
             )
         }
 
-        self.model = model
         self.modelId = modelId
         self.baseURL = configuration.getBaseURL(for: .grok) ?? "https://api.x.ai/v1"
 

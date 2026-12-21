@@ -11,7 +11,6 @@ public final class OpenAIProvider: ModelProvider {
     public let apiKey: String?
     public let capabilities: ModelCapabilities
 
-    private let model: LanguageModel.OpenAI
     private let session: URLSession
     private let auth: TKAuthValue
 
@@ -24,7 +23,6 @@ public final class OpenAIProvider: ModelProvider {
             throw TachikomaError.unsupportedOperation("OpenAI model '\(model.modelId)' is no longer supported")
         }
 
-        self.model = model
         self.modelId = model.modelId
         self.baseURL = configuration.getBaseURL(for: .openai) ?? "https://api.openai.com/v1"
         self.session = session
