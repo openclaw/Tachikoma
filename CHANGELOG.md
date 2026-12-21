@@ -4,7 +4,12 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-21
+
+**Highlights:** This security fix keeps sensitive prompts, streamed responses and tool arguments out of provider debug logs.
+
 - Keep request bodies, stream chunks and tool arguments out of verbose and debug output for OpenAI-compatible, Responses and Anthropic calls. Remove the Responses stream log file writer.
+- Update Swift Crypto to 5.4.0, Swift ASN.1 to 1.8.1, Swift Collections to 1.7.8 and SwiftNIO to 2.106.1 in the lockfile.
 
 ## 0.7.0 - 2026-12-12
 
