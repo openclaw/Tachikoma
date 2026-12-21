@@ -136,49 +136,6 @@ struct TypeErasureTests {
 
         #expect(json?["null"] is NSNull)
     }
-
-    @Test
-    func `AnyDecodable decodes heterogenous JSON`() throws {
-        let jsonData = """
-        {
-            "title": "example",
-            "value": 1.5,
-            "items": [1, "two", {"three": 3}],
-            "options": {"enabled": true, "threshold": 0.25},
-            "missing": null
-        }
-        """.utf8Data()
-
-        let decoded = try JSONDecoder().decode(AnyDecodable.self, from: jsonData)
-        guard let root = decoded.value as? [String: Any] else {
-            Issue.record("Expected dictionary root")
-            return
-        }
-
-        #expect(root["title"] as? String == "example")
-        #expect(root["value"] as? Double == 1.5)
-        #expect(root["missing"] is NSNull)
-
-        if let items = root["items"] as? [Any] {
-            #expect(items.count == 3)
-            #expect(items.first as? Int == 1)
-            #expect(items.dropLast().last as? String == "two")
-            if let third = items.last as? [String: Any] {
-                #expect(third["three"] as? Int == 3)
-            } else {
-                Issue.record("Expected nested dictionary in array")
-            }
-        } else {
-            Issue.record("Expected array for items")
-        }
-
-        if let options = root["options"] as? [String: Any] {
-            #expect(options["enabled"] as? Bool == true)
-            #expect(options["threshold"] as? Double == 0.25)
-        } else {
-            Issue.record("Expected options dictionary")
-        }
-    }
 }
 
 private struct PublicJSONPayload: Encodable {

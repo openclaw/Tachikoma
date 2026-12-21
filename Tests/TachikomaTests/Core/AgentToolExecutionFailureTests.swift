@@ -4,7 +4,7 @@ import Testing
 
 struct AgentToolExecutionFailureTests {
     @Test
-    func `nonstreaming retains completed rounds when the follow-up provider cancels`() async throws {
+    func `nonstreaming retains completed rounds when the follow-up provider cancels`() async {
         let call = AgentToolCall(id: "one", name: "first", arguments: [:])
         let provider = StepProvider(
             responses: [
@@ -42,7 +42,7 @@ struct AgentToolExecutionFailureTests {
     }
 
     @Test(arguments: [false, true])
-    func `nonstreaming conversation retains actions before tool cancellation`(useConversation: Bool) async throws {
+    func `nonstreaming conversation retains actions before tool cancellation`(useConversation: Bool) async {
         let calls = [
             AgentToolCall(id: "one", name: "first", arguments: [:]),
             AgentToolCall(id: "two", name: "second", arguments: [:]),

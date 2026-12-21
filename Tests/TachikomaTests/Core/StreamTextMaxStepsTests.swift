@@ -443,8 +443,10 @@ struct StreamTextMaxStepsTests {
             provider: provider,
             messages: [.user("act")],
             tools: [fixture.tool],
-            settings: GenerationSettings(streamBuffering: buffered ? .untilTerminal :
-                .incremental),
+            settings: GenerationSettings(
+                streamBuffering: buffered ? .untilTerminal :
+                    .incremental,
+            ),
             maxSteps: 2,
             configuration: TachikomaConfiguration(loadFromEnvironment: false),
         )
@@ -687,8 +689,10 @@ struct StreamTextMaxStepsTests {
             provider: provider,
             messages: [.user("act")],
             tools: [fixture.tool],
-            settings: GenerationSettings(streamBuffering: buffered ? .untilTerminal :
-                .incremental),
+            settings: GenerationSettings(
+                streamBuffering: buffered ? .untilTerminal :
+                    .incremental,
+            ),
             maxSteps: 2,
             configuration: TachikomaConfiguration(loadFromEnvironment: false),
         )
@@ -789,8 +793,10 @@ struct StreamTextMaxStepsTests {
             provider: fixture.provider,
             messages: [.user("act")],
             tools: [fixture.tool],
-            settings: GenerationSettings(streamBuffering: buffered ? .untilTerminal :
-                .incremental),
+            settings: GenerationSettings(
+                streamBuffering: buffered ? .untilTerminal :
+                    .incremental,
+            ),
             maxSteps: 2,
             configuration: TachikomaConfiguration(loadFromEnvironment: false),
         )

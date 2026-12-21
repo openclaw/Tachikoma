@@ -25,9 +25,6 @@ func `Debug Grok streaming issue`() async throws {
 
     print("Testing Grok-3 streaming...")
 
-    // Enable debug output
-    setenv("DEBUG_GROK", "1", 1)
-
     // Test with minimal setup
     let stream = try await stream(
         "Say hello",

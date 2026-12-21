@@ -3,39 +3,6 @@ import Testing
 @testable import Tachikoma
 
 struct StopConditionsIntegrationTests {
-    // MARK: - Provider Integration Tests
-
-    @Test
-    func `Stop conditions passed to OpenAI as native stop sequences`() {
-        // Create a mock provider that can verify the request
-        _ = MockOpenAIProvider()
-
-        // Configure with string stop conditions
-        let settings = GenerationSettings(
-            stopConditions: AnyStopCondition([
-                StringStopCondition("END"),
-                StringStopCondition("STOP"),
-            ]),
-        )
-
-        _ = ProviderRequest(
-            messages: [.user("Test")],
-            tools: nil,
-            settings: settings,
-            outputFormat: nil,
-        )
-
-        // Verify that stop sequences can be extracted from simple conditions
-        let singleStop = StringStopCondition("END")
-        let extractedSingle = extractStopSequences(from: singleStop)
-        #expect(extractedSingle == ["END"])
-
-        // Note: Current implementation doesn't extract from composite conditions
-        // This is a known limitation that should be documented
-        let extractedComposite = extractStopSequences(from: settings.stopConditions)
-        #expect(extractedComposite.isEmpty) // Current behavior
-    }
-
     @Test
     func `Stop conditions work with generateText end-to-end`() async throws {
         // Use a mock provider that returns specific text
@@ -223,28 +190,6 @@ struct StopConditionsIntegrationTests {
         #expect(await condition.shouldStop(text: "Short", delta: nil) == false)
     }
 
-    @Test
-    func `Native provider stop sequence extraction`() {
-        // Test single string condition
-        let singleCondition = StringStopCondition("STOP")
-        let singleSequences = extractStopSequences(from: singleCondition)
-        #expect(singleSequences == ["STOP"])
-
-        // Test composite conditions
-        let compositeCondition = AnyStopCondition([
-            StringStopCondition("END"),
-            StringStopCondition("FINISH"),
-            TokenCountStopCondition(maxTokens: 100), // Should be ignored for extraction
-        ])
-
-        // Note: Current implementation doesn't extract from composite conditions
-        // This is a limitation we should document or fix
-        let compositeSequences = extractStopSequences(from: compositeCondition)
-        #expect(compositeSequences.isEmpty) // Current behavior
-    }
-
-    // MARK: - Helper Methods
-
     private func createMockStream(texts: [String]) -> AsyncThrowingStream<TextStreamDelta, Error> {
         AsyncThrowingStream { continuation in
             Task {
@@ -312,52 +257,4 @@ private struct MockTextProvider: ModelProvider {
             }
         }
     }
-
-    func generateObject<T: Decodable>(request _: ProviderRequest, as _: T.Type) async throws -> T {
-        throw TachikomaError.unsupportedOperation("generateObject not supported in mock")
-    }
-}
-
-private struct MockOpenAIProvider: ModelProvider {
-    var modelId: String {
-        "gpt-5.5"
-    }
-
-    var baseURL: String? {
-        nil
-    }
-
-    var apiKey: String? {
-        nil
-    }
-
-    var capabilities: ModelCapabilities {
-        ModelCapabilities()
-    }
-
-    func generateText(request _: ProviderRequest) async throws -> ProviderResponse {
-        ProviderResponse(text: "Mock response", usage: nil, finishReason: .stop)
-    }
-
-    func streamText(request _: ProviderRequest) throws -> AsyncThrowingStream<TextStreamDelta, Error> {
-        AsyncThrowingStream { continuation in
-            continuation.finish()
-        }
-    }
-
-    func generateObject<T: Decodable>(request _: ProviderRequest, as _: T.Type) async throws -> T {
-        throw TachikomaError.unsupportedOperation("generateObject not supported in mock")
-    }
-}
-
-/// Helper function to extract stop sequences (mimics the internal implementation)
-private func extractStopSequences(from stopCondition: (any StopCondition)?) -> [String] {
-    guard let stopCondition else { return [] }
-
-    if let stringStop = stopCondition as? StringStopCondition {
-        return [stringStop.stopString]
-    }
-
-    // Current implementation doesn't extract from composite conditions
-    return []
 }

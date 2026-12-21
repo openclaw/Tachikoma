@@ -23,69 +23,17 @@ struct OpenAICompatibleHelper {
     ) async throws
         -> ProviderResponse
     {
-        let url = try self.buildURL(baseURL: baseURL, path: path, queryItems: queryItems)
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "POST"
-        let headerValue = authHeaderValuePrefix.isEmpty ? apiKey : "\(authHeaderValuePrefix)\(apiKey)"
-        urlRequest.setValue(headerValue, forHTTPHeaderField: authHeaderName)
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        // Add any additional headers (for specific providers)
-        for (key, value) in additionalHeaders {
-            urlRequest.setValue(value, forHTTPHeaderField: key)
-        }
-
-        // Extract stop sequences from stop conditions
-        let settings = Self.validatedSettings(
-            request.settings,
-            providerName: providerName,
+        let urlRequest = try self.chatRequest(
+            request: request,
             modelId: modelId,
             baseURL: baseURL,
-        )
-        let stopSequences = Self.extractStopSequences(from: settings.stopConditions)
-
-        // Convert request to OpenAI-compatible format
-        let messages = try self.convertMessages(
-            request.messages,
-            replayOpenRouterReasoningForModel: providerName == "OpenRouter" ? modelId : nil,
-            replayOpenRouterReasoningForBaseURL: providerName == "OpenRouter" ? baseURL : nil,
-            replayKimiReasoningForModel: providerName == "Kimi" ? modelId : nil,
-            replayKimiReasoningForBaseURL: providerName == "Kimi" ? baseURL : nil,
-        )
-        let openAIRequest = try OpenAIChatRequest(
-            model: modelId,
-            messages: messages,
-            temperature: settings.temperature,
-            maxTokens: settings.maxTokens,
-            tools: request.tools?.compactMap { try self.convertTool($0) },
+            providerName: providerName,
+            path: path,
+            queryItems: queryItems,
+            authorization: (authHeaderName, authHeaderValuePrefix + apiKey),
+            additionalHeaders: additionalHeaders,
             stream: false,
-            stop: stopSequences.isEmpty ? nil : stopSequences,
-            thinking: Self.kimiThinkingConfiguration(providerName: providerName, modelId: modelId, messages: messages),
         )
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .prettyPrinted // For debugging
-        urlRequest.httpBody = try encoder.encode(openAIRequest)
-
-        // Debug: Log the request JSON for verbose mode
-        if
-            ProcessInfo.processInfo.arguments.contains("--verbose") ||
-            ProcessInfo.processInfo.arguments.contains("-v")
-        {
-            if let jsonString = String(data: urlRequest.httpBody ?? Data(), encoding: .utf8) {
-                // Find and log just the tools section to avoid massive output
-                if let toolsRange = jsonString.range(of: "\"tools\"") {
-                    let startIndex = toolsRange.lowerBound
-                    let endIndex = jsonString.index(
-                        startIndex,
-                        offsetBy: min(500, jsonString.distance(from: startIndex, to: jsonString.endIndex)),
-                    )
-                    let toolsSubstring = String(jsonString[startIndex..<endIndex])
-                    print("DEBUG OpenAI Request Tools (first 500 chars): \(toolsSubstring)")
-                }
-            }
-        }
-
         let (data, response) = try await session.data(for: urlRequest)
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -164,55 +112,17 @@ struct OpenAICompatibleHelper {
     ) async throws
         -> AsyncThrowingStream<TextStreamDelta, Error>
     {
-        let url = try self.buildURL(baseURL: baseURL, path: path, queryItems: queryItems)
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "POST"
-        let headerValue = authHeaderValuePrefix.isEmpty ? apiKey : "\(authHeaderValuePrefix)\(apiKey)"
-        urlRequest.setValue(headerValue, forHTTPHeaderField: authHeaderName)
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        // Add any additional headers (for specific providers)
-        for (key, value) in additionalHeaders {
-            urlRequest.setValue(value, forHTTPHeaderField: key)
-        }
-
-        // Extract stop sequences from stop conditions
-        guard !LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: modelId) else {
-            throw TachikomaError.invalidConfiguration("\(modelId) does not support streaming")
-        }
-        let settings = Self.validatedSettings(
-            request.settings,
-            providerName: providerName,
+        let finalRequest = try self.chatRequest(
+            request: request,
             modelId: modelId,
             baseURL: baseURL,
-        )
-        let stopSequences = Self.extractStopSequences(from: settings.stopConditions)
-
-        // Convert request to OpenAI-compatible format
-        let messages = try self.convertMessages(
-            request.messages,
-            replayOpenRouterReasoningForModel: providerName == "OpenRouter" ? modelId : nil,
-            replayOpenRouterReasoningForBaseURL: providerName == "OpenRouter" ? baseURL : nil,
-            replayKimiReasoningForModel: providerName == "Kimi" ? modelId : nil,
-            replayKimiReasoningForBaseURL: providerName == "Kimi" ? baseURL : nil,
-        )
-        let openAIRequest = try OpenAIChatRequest(
-            model: modelId,
-            messages: messages,
-            temperature: settings.temperature,
-            maxTokens: settings.maxTokens,
-            tools: request.tools?.compactMap { try self.convertTool($0) },
+            providerName: providerName,
+            path: path,
+            queryItems: queryItems,
+            authorization: (authHeaderName, authHeaderValuePrefix + apiKey),
+            additionalHeaders: additionalHeaders,
             stream: true,
-            stop: stopSequences.isEmpty ? nil : stopSequences,
-            thinking: Self.kimiThinkingConfiguration(providerName: providerName, modelId: modelId, messages: messages),
         )
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .prettyPrinted
-        urlRequest.httpBody = try encoder.encode(openAIRequest)
-
-        // Create a copy to avoid capturing mutable reference
-        let finalRequest = urlRequest
 
         return AsyncThrowingStream { continuation in
             let producer = Task {
@@ -298,24 +208,9 @@ struct OpenAICompatibleHelper {
                             if !pendingCalls.isEmpty {
                                 throw TachikomaError.apiError("Compatible stream contains malformed tool-call events")
                             }
-                            #if canImport(FoundationNetworking)
-                            if modelId.contains("grok") {
-                                print("⚠️ Grok streaming decode error: \(error)")
-                                print("   Raw JSON: \(jsonString)")
-                            }
-                            #else
-                            let config = TachikomaConfiguration.current
-                            if config.verbose || modelId.contains("grok") {
-                                print("[\(providerName)] Failed to parse chunk: \(error)")
-                                print("   Raw JSON: \(jsonString)")
-                            }
-                            #endif
                             return false
                         }
                         guard let choice = chunk.choices.first else { return false }
-                        if modelId.contains("grok"), ProcessInfo.processInfo.environment["DEBUG_GROK"] != nil {
-                            print("🔵 DEBUG Grok chunk: \(jsonString)")
-                        }
                         if let content = choice.delta.content, !content.isEmpty {
                             continuation.yield(.text(content))
                             hasReceivedContent = true
@@ -402,60 +297,62 @@ struct OpenAICompatibleHelper {
         }
     }
 
-    /// Extract native stop sequences from stop conditions
-    private static func extractStopSequences(from stopCondition: (any StopCondition)?) -> [String] {
-        // Extract native stop sequences from stop conditions
-        guard let stopCondition else { return [] }
+    private static func chatRequest(
+        request: ProviderRequest,
+        modelId: String,
+        baseURL: String,
+        providerName: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        authorization: (name: String, value: String),
+        additionalHeaders: [String: String],
+        stream: Bool,
+    ) throws
+        -> URLRequest
+    {
+        let url = try self.buildURL(baseURL: baseURL, path: path, queryItems: queryItems)
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue(authorization.value, forHTTPHeaderField: authorization.name)
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        // Check if it's a string stop condition
-        if let stringStop = stopCondition as? StringStopCondition {
-            return [stringStop.stopString]
+        for (key, value) in additionalHeaders {
+            urlRequest.setValue(value, forHTTPHeaderField: key)
         }
 
-        // Check if it's a composite condition
-        if stopCondition is AnyStopCondition {
-            // Extract stop strings from all conditions
-            // Note: We'd need to expose the conditions array in AnyStopCondition
-            // For now, we can't extract from composite conditions
-            return []
+        if stream, LanguageModel.Anthropic.hasStreamingRefusalRisk(modelId: modelId) {
+            throw TachikomaError.invalidConfiguration("\(modelId) does not support streaming")
         }
+        let settings = Self.validatedSettings(
+            request.settings,
+            providerName: providerName,
+            modelId: modelId,
+            baseURL: baseURL,
+        )
+        let stop = (settings.stopConditions as? StringStopCondition).map { [$0.stopString] }
 
-        // For other types of stop conditions, we can't extract native sequences
-        return []
-    }
+        let messages = try self.convertMessages(
+            request.messages,
+            replayOpenRouterReasoningForModel: providerName == "OpenRouter" ? modelId : nil,
+            replayOpenRouterReasoningForBaseURL: providerName == "OpenRouter" ? baseURL : nil,
+            replayKimiReasoningForModel: providerName == "Kimi" ? modelId : nil,
+            replayKimiReasoningForBaseURL: providerName == "Kimi" ? baseURL : nil,
+        )
+        let openAIRequest = try OpenAIChatRequest(
+            model: modelId,
+            messages: messages,
+            temperature: settings.temperature,
+            maxTokens: settings.maxTokens,
+            tools: request.tools?.map(self.convertTool),
+            stream: stream,
+            stop: stop,
+            thinking: Self.kimiThinkingConfiguration(providerName: providerName, modelId: modelId, messages: messages),
+        )
 
-    private static func convertToolResultToString(_ result: AnyAgentToolValue) -> String {
-        if result.isNull {
-            return "null"
-        } else if let value = result.boolValue {
-            return String(value)
-        } else if let value = result.intValue {
-            return String(value)
-        } else if let value = result.doubleValue {
-            return String(value)
-        } else if let value = result.stringValue {
-            return value
-        } else if let array = result.arrayValue {
-            // Convert array to JSON string for complex results
-            if
-                let data = try? JSONEncoder().encode(array),
-                let jsonString = String(data: data, encoding: .utf8)
-            {
-                return jsonString
-            }
-            return "[]"
-        } else if let dict = result.objectValue {
-            // Convert object to JSON string for complex results
-            if
-                let data = try? JSONEncoder().encode(dict),
-                let jsonString = String(data: data, encoding: .utf8)
-            {
-                return jsonString
-            }
-            return "{}"
-        } else {
-            return "unknown"
-        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        urlRequest.httpBody = try encoder.encode(openAIRequest)
+        return urlRequest
     }
 
     private static func kimiThinkingConfiguration(
@@ -542,7 +439,7 @@ struct OpenAICompatibleHelper {
                     return nil
                 }.joined()))
             case .user:
-                if message.content.count == 1, case let .text(text) = message.content.first! {
+                if message.content.count == 1, case let .text(text)? = message.content.first {
                     // Simple text message
                     converted.append(OpenAIChatMessage(role: "user", content: text))
                 } else {
@@ -630,7 +527,7 @@ struct OpenAICompatibleHelper {
                     case let .toolResult(result):
                         toolCallId = result.toolCallId
                         // Convert the result to a string representation
-                        resultContent = self.convertToolResultToString(result.result)
+                        resultContent = result.result.openAIToolOutput
                     case let .text(text):
                         resultContent = text
                     default:
@@ -698,22 +595,6 @@ struct OpenAICompatibleHelper {
             .defaultStringArrayItems,
             .omitEmptyRequired,
         ])
-
-        // Debug logging
-        if
-            ProcessInfo.processInfo.arguments.contains("--verbose") ||
-            ProcessInfo.processInfo.arguments.contains("-v")
-        {
-            let propertiesCount = tool.parameters.properties.count
-            let requiredCount = tool.parameters.required.count
-            print(
-                "DEBUG: Converting tool '\(tool.name)' with \(propertiesCount) properties, " +
-                    "\(requiredCount) required",
-            )
-            if tool.parameters.required.isEmpty {
-                print("DEBUG: Omitting required field for '\(tool.name)' as it's empty")
-            }
-        }
 
         return OpenAITool(
             type: "function",

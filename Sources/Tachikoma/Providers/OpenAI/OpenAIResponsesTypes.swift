@@ -101,92 +101,6 @@ struct ReasoningConfig: Codable {
     let summary: ReasoningSummary?
 }
 
-/// Response format configuration
-@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct ResponseFormat: Codable {
-    let format: ResponseFormatType
-
-    enum ResponseFormatType: Codable {
-        case jsonObject
-        case jsonSchema(JSONSchemaFormat)
-
-        private enum CodingKeys: String, CodingKey {
-            case type
-        }
-
-        func encode(to encoder: Encoder) throws {
-            switch self {
-            case .jsonObject:
-                var container = encoder.container(keyedBy: CodingKeys.self)
-                try container.encode("json_object", forKey: .type)
-            case let .jsonSchema(schema):
-                try schema.encode(to: encoder)
-            }
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            let type = try container.decode(String.self, forKey: .type)
-
-            switch type {
-            case "json_object":
-                self = .jsonObject
-            case "json_schema":
-                let schema = try JSONSchemaFormat(from: decoder)
-                self = .jsonSchema(schema)
-            default:
-                throw DecodingError.dataCorruptedError(
-                    forKey: .type,
-                    in: container,
-                    debugDescription: "Unknown response format type: \(type)",
-                )
-            }
-        }
-    }
-}
-
-/// JSON Schema format for structured outputs
-@available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct JSONSchemaFormat: Codable {
-    let type: String = "json_schema"
-    let strict: Bool
-    let name: String
-    let description: String?
-    let schema: [String: Any] // Can't be Sendable due to Any
-
-    enum CodingKeys: String, CodingKey {
-        case type
-        case strict
-        case name
-        case description
-        case schema
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(self.type, forKey: .type)
-        try container.encode(self.strict, forKey: .strict)
-        try container.encode(self.name, forKey: .name)
-        try container.encodeIfPresent(self.description, forKey: .description)
-
-        // Encode schema as JSON data
-        let schemaData = try JSONSerialization.data(withJSONObject: self.schema)
-        let schemaJSON = try JSONSerialization.jsonObject(with: schemaData)
-        try container.encode(AnyEncodable(schemaJSON), forKey: .schema)
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.strict = try container.decode(Bool.self, forKey: .strict)
-        self.name = try container.decode(String.self, forKey: .name)
-        self.description = try container.decodeIfPresent(String.self, forKey: .description)
-
-        // Decode schema as Any
-        let anySchema = try container.decode(AnyDecodable.self, forKey: .schema)
-        self.schema = anySchema.value as? [String: Any] ?? [:]
-    }
-}
-
 /// Message format for Responses API
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
 struct ResponsesMessage: Codable {
@@ -337,147 +251,25 @@ enum ResponsesInputItem: Encodable {
 
 /// Tool definition for Responses API
 @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *)
-struct ResponsesTool: Codable {
-    let name: String // Required at root level for GPT-5 compatibility
-    let type: String
+struct ResponsesTool: Encodable {
+    let name: String
     let description: String?
-    let parameters: [String: Any]?
-    let inputSchema: [String: Any]?
-    let strict: Bool?
-    let function: ToolFunction?
-
-    init(
-        name: String,
-        type: String,
-        description: String? = nil,
-        parameters: [String: Any]? = nil,
-        inputSchema: [String: Any]? = nil,
-        strict: Bool? = nil,
-        function: ToolFunction? = nil,
-    ) {
-        self.name = name
-        self.type = type
-        self.description = description
-        self.parameters = parameters
-        self.inputSchema = inputSchema
-        self.strict = strict
-        self.function = function
-    }
+    let parameters: [String: Any]
 
     enum CodingKeys: String, CodingKey {
-        case name
-        case type
-        case description
-        case parameters
-        case inputSchema = "input_schema"
-        case strict
-        case function
+        case name, type, description, parameters, strict
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(self.name, forKey: .name)
-        try container.encode(self.type, forKey: .type)
+        try container.encode("function", forKey: .type)
         try container.encodeIfPresent(self.description, forKey: .description)
-
-        if let params = parameters {
-            let paramsData = try JSONSerialization.data(withJSONObject: params)
-            let paramsJSON = try JSONSerialization.jsonObject(with: paramsData)
-            try container.encode(AnyEncodable(paramsJSON), forKey: .parameters)
-        }
-
-        if let schema = inputSchema {
-            let schemaData = try JSONSerialization.data(withJSONObject: schema)
-            let schemaJSON = try JSONSerialization.jsonObject(with: schemaData)
-            try container.encode(AnyEncodable(schemaJSON), forKey: .inputSchema)
-        }
-
-        try container.encodeIfPresent(self.strict, forKey: .strict)
-        try container.encodeIfPresent(self.function, forKey: .function)
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = try container.decode(String.self, forKey: .name)
-        self.type = try container.decode(String.self, forKey: .type)
-        self.description = try container.decodeIfPresent(String.self, forKey: .description)
-
-        if let anyParams = try container.decodeIfPresent(AnyDecodable.self, forKey: .parameters) {
-            self.parameters = anyParams.value as? [String: Any]
-        } else {
-            self.parameters = nil
-        }
-
-        if let schema = try container.decodeIfPresent(AnyDecodable.self, forKey: .inputSchema) {
-            self.inputSchema = schema.value as? [String: Any]
-        } else {
-            self.inputSchema = nil
-        }
-
-        self.strict = try container.decodeIfPresent(Bool.self, forKey: .strict)
-        self.function = try container.decodeIfPresent(ToolFunction.self, forKey: .function)
-    }
-
-    struct ToolFunction: Codable {
-        let name: String
-        let description: String?
-        let parameters: [String: Any]? // Legacy parameters field
-        let inputSchema: [String: Any]? // Preferred for Responses API
-
-        init(
-            name: String,
-            description: String? = nil,
-            parameters: [String: Any]? = nil,
-            inputSchema: [String: Any]? = nil,
-        ) {
-            self.name = name
-            self.description = description
-            self.parameters = parameters
-            self.inputSchema = inputSchema
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case description
-            case parameters
-            case inputSchema = "input_schema"
-        }
-
-        func encode(to encoder: Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(self.name, forKey: .name)
-            try container.encodeIfPresent(self.description, forKey: .description)
-
-            if let params = parameters {
-                let paramsData = try JSONSerialization.data(withJSONObject: params)
-                let paramsJSON = try JSONSerialization.jsonObject(with: paramsData)
-                try container.encode(AnyEncodable(paramsJSON), forKey: .parameters)
-            }
-
-            if let schema = inputSchema {
-                let schemaData = try JSONSerialization.data(withJSONObject: schema)
-                let schemaJSON = try JSONSerialization.jsonObject(with: schemaData)
-                try container.encode(AnyEncodable(schemaJSON), forKey: .inputSchema)
-            }
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            self.name = try container.decode(String.self, forKey: .name)
-            self.description = try container.decodeIfPresent(String.self, forKey: .description)
-
-            if let anyParams = try container.decodeIfPresent(AnyDecodable.self, forKey: .parameters) {
-                self.parameters = anyParams.value as? [String: Any]
-            } else {
-                self.parameters = nil
-            }
-
-            if let schema = try container.decodeIfPresent(AnyDecodable.self, forKey: .inputSchema) {
-                self.inputSchema = schema.value as? [String: Any]
-            } else {
-                self.inputSchema = nil
-            }
-        }
+        let data = try JSONSerialization.data(withJSONObject: self.parameters)
+        let schema = try JSONSerialization.jsonObject(with: data)
+        try container.encode(AnyEncodable(schema), forKey: .parameters)
+        // Strict mode makes every property required, including optional tool arguments.
+        try container.encode(false, forKey: .strict)
     }
 }
 

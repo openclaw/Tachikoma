@@ -4,6 +4,8 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Keep request bodies, stream chunks and tool arguments out of verbose and debug output for OpenAI-compatible, Responses and Anthropic calls. Remove the Responses stream log file writer.
+
 ## 0.7.0 - 2026-12-12
 
 **Highlights:** Use GPT-6.3 Astra and GPT-6.2 Astra through OpenAI Responses, run and cancel multi-step streaming tool calls, and keep sensitive tool arguments and malformed event bodies out of logs.

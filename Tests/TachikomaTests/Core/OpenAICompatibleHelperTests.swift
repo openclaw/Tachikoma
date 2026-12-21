@@ -60,8 +60,8 @@ struct OpenAICompatibleHelperTests {
         }
     }
 
-    @Test
-    func `generateText encodes stop sequences, headers, and tool definitions`() async throws {
+    @Test(arguments: [false, true])
+    func `generateText encodes stop sequences, headers, and tool definitions`(composite: Bool) async throws {
         let tool = AgentTool(
             name: "lookup",
             description: "Lookup a value",
@@ -77,13 +77,15 @@ struct OpenAICompatibleHelperTests {
             ),
         ) { _ in AnyAgentToolValue(string: "unused") }
 
+        let end = StringStopCondition("END")
+        let condition: any StopCondition = composite ? AnyStopCondition([end, StringStopCondition("STOP")]) : end
         let request = ProviderRequest(
             messages: [ModelMessage(role: .user, content: [.text("ping")])],
             tools: [tool],
             settings: GenerationSettings(
                 maxTokens: 64,
                 temperature: 0.2,
-                stopConditions: StringStopCondition("END"),
+                stopConditions: condition,
             ),
         )
 
@@ -109,7 +111,7 @@ struct OpenAICompatibleHelperTests {
 
         let bodyJSON = try #require(capture.body).jsonObject()
         let stop = bodyJSON["stop"] as? [String]
-        #expect(stop == ["END"])
+        #expect(stop == (composite ? nil : ["END"]))
         #expect(bodyJSON["temperature"] as? Double == 0.2)
         let tools = bodyJSON["tools"] as? [[String: Any]]
         let firstTool = try #require(tools?.first)
@@ -212,7 +214,7 @@ struct OpenAICompatibleHelperTests {
         #expect(deltas.contains { $0.type == .done && $0.finishReason == .contentFilter })
     }
 
-    @Test(arguments: ["gpt-5.6-sol", "openai/gpt-5.6-sol", "compatible-fixture"])
+    @Test(arguments: ["gpt-5.6-sol", "openai/gpt-5.6-sol", "compatible-fixture", "grok-fixture"])
     func `Compatible streaming keeps payloads off process output`(modelID: String) async throws {
         let marker = "TACHIKOMA_PRIVATE_REQUEST_FIXTURE"
         let tool = AgentTool(
@@ -518,14 +520,18 @@ struct OpenAICompatibleHelperTests {
         )
 
         try await self.withMockedSession { urlRequest in
+            #expect(urlRequest.url?.absoluteString == "https://mock.compatible/v1/chat/completions")
+            #expect(urlRequest.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
+            let body = try #require(self.bodyData(from: urlRequest)).jsonObject()
+            #expect(body["model"] as? String == "vendor/model")
             #expect(urlRequest.value(forHTTPHeaderField: "client_id") == "proxy-client")
             #expect(urlRequest.value(forHTTPHeaderField: "client_secret") == "proxy-secret")
             return self.jsonResponse(for: urlRequest, data: Self.chatCompletionPayload(text: "pong"))
         } operation: { session in
             let configuration = TachikomaConfiguration(apiKeys: ["openai_compatible": "sk-test"])
             let provider = try OpenAICompatibleProvider(
-                modelId: "compatible-model",
-                baseURL: "https://mock.compatible",
+                modelId: "vendor/model",
+                baseURL: "https://mock.compatible/v1",
                 configuration: configuration,
                 additionalHeaders: [
                     "client_id": "proxy-client",

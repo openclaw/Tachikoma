@@ -54,7 +54,7 @@ struct MCPClientTests {
     }
 
     @Test
-    func `Protocol negotiation never retries cancellation`() async throws {
+    func `Protocol negotiation never retries cancellation`() async {
         let transport = CancellationTransport()
         let client = MCPClient(name: "cancelled", config: MCPServerConfig(command: "unused"))
         let params = InitializeParams(

@@ -286,6 +286,19 @@ public struct AnyAgentToolValue: AgentToolValue, Equatable, Codable {
         (try? self.fromJSON(value)) ?? AnyAgentToolValue(string: "\(value)")
     }
 
+    /// Chat Completions and Responses both need raw strings and JSON for structured results.
+    var openAIToolOutput: String {
+        switch self.storage {
+        case .null: "null"
+        case let .bool(value): String(value)
+        case let .int(value): String(value)
+        case let .double(value): String(value)
+        case let .string(value): value
+        case let .array(values): (try? String(data: JSONEncoder().encode(values), encoding: .utf8)) ?? "[]"
+        case let .object(values): (try? String(data: JSONEncoder().encode(values), encoding: .utf8)) ?? "{}"
+        }
+    }
+
     /// Convenience accessors
     public var stringValue: String? {
         if case let .string(value) = storage {

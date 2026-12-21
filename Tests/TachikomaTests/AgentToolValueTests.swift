@@ -3,6 +3,19 @@ import Testing
 @testable import Tachikoma
 
 struct AgentToolValueTests {
+    @Test
+    func `OpenAI tool output preserves scalar values and JSON structure`() {
+        #expect(AnyAgentToolValue(null: ()).openAIToolOutput == "null")
+        #expect(AnyAgentToolValue(string: "raw").openAIToolOutput == "raw")
+        #expect(AnyAgentToolValue(bool: false).openAIToolOutput == "false")
+        #expect(AnyAgentToolValue(int: .max).openAIToolOutput == String(Int.max))
+        #expect(AnyAgentToolValue(double: 1.25).openAIToolOutput == "1.25")
+        let items = AnyAgentToolValue(array: [.init(int: 2), .init(string: "two")])
+        #expect(AnyAgentToolValue(object: ["items": items]).openAIToolOutput == #"{"items":[2,"two"]}"#)
+        #expect(AnyAgentToolValue(array: [.init(double: .nan)]).openAIToolOutput == "[]")
+        #expect(AnyAgentToolValue(object: ["bad": .init(double: .infinity)]).openAIToolOutput == "{}")
+    }
+
     // MARK: - Basic Type Conformance Tests
 
     @Test
@@ -420,7 +433,7 @@ struct AgentToolValueTests {
     }
 
     @Test
-    func `AgentToolArguments error handling`() throws {
+    func `AgentToolArguments error handling`() {
         let args = AgentToolArguments([
             "text": AnyAgentToolValue(string: "hello"),
         ])
