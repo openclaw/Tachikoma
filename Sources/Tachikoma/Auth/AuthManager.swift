@@ -995,38 +995,6 @@ enum OAuthTokenExchanger {
             return .failure("timed out after \(Int(seconds))s")
         }
     }
-
-    static func exchangeRefresh(
-        urlRequest: URLRequest,
-        body: [String: Any],
-        timeout: Double,
-    ) async
-        -> OAuthTokenResult
-    {
-        guard urlRequest.url?.scheme?.lowercased() == "https" else {
-            return .failure("OAuth token endpoint must use HTTPS")
-        }
-
-        // We continue to accept a loosely typed body here (used by existing refresh flows),
-        // but the request is now encoded as standard form data for OAuth token endpoints.
-        let stringBody = body.reduce(into: [String: String]()) { result, pair in
-            result[pair.key] = String(describing: pair.value)
-        }
-
-        switch await HTTP.postForm(request: urlRequest, body: stringBody, timeoutSeconds: timeout) {
-        case let .success(json):
-            guard
-                let access = json["access_token"] as? String,
-                let refresh = json["refresh_token"] as? String,
-                let expiresIn = json["expires_in"] as? Double else { return .failure("Invalid token response") }
-            let expires = Date().addingTimeInterval(expiresIn)
-            return .success(OAuthToken(access: access, refresh: refresh, expires: expires))
-        case let .failure(reason):
-            return .failure(reason)
-        case let .timeout(seconds):
-            return .failure("timed out after \(Int(seconds))s")
-        }
-    }
 }
 
 public enum TKAuthError: Error, Sendable {
@@ -1160,20 +1128,6 @@ enum HTTP {
             }
             return .failure(error.localizedDescription)
         }
-    }
-
-    static func postJSON(
-        request: URLRequest,
-        body: [String: Any],
-        timeoutSeconds: Double,
-        session: URLSession? = nil,
-    ) async
-        -> TKValidationResultJSON
-    {
-        let session = session ?? Self.makeSession(timeoutSeconds: timeoutSeconds)
-        var req = request
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        return await self.performJSON(request: req, timeoutSeconds: timeoutSeconds, session: session)
     }
 
     static func performJSON(

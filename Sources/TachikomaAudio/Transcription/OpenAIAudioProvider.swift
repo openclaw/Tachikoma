@@ -18,22 +18,6 @@ struct OpenAIErrorDetail: Codable {
 
 // MARK: - OpenAI Audio API Types
 
-struct OpenAITranscriptionRequest: Codable {
-    let file: String // base64 encoded audio
-    let model: String
-    let language: String?
-    let prompt: String?
-    let responseFormat: String
-    let temperature: Double?
-    let timestampGranularities: [String]?
-
-    enum CodingKeys: String, CodingKey {
-        case file, model, language, prompt, temperature
-        case responseFormat = "response_format"
-        case timestampGranularities = "timestamp_granularities"
-    }
-}
-
 struct OpenAITranscriptionResponse: Codable {
     let text: String
     let language: String?
@@ -65,19 +49,6 @@ struct OpenAISegment: Codable {
         case avgLogprob = "avg_logprob"
         case compressionRatio = "compression_ratio"
         case noSpeechProb = "no_speech_prob"
-    }
-}
-
-struct OpenAISpeechRequest: Codable {
-    let model: String
-    let input: String
-    let voice: String
-    let responseFormat: String?
-    let speed: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case model, input, voice, speed
-        case responseFormat = "response_format"
     }
 }
 
@@ -323,15 +294,5 @@ extension OpenAISpeechProvider {
             audioData: audioData,
             usage: usage,
         )
-    }
-}
-
-// MARK: - Helper Extensions
-
-extension Data {
-    mutating func append(_ string: String) {
-        if let data = string.data(using: .utf8) {
-            self.append(data)
-        }
     }
 }

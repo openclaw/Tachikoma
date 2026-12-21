@@ -263,16 +263,10 @@ struct EmbeddingProviderFactory {
                 apiKey: configuration.getAPIKey(for: "openai"),
                 baseURL: configuration.getBaseURL(for: "openai"),
             )
-        case let .cohere(cohereModel):
-            CohereEmbeddingProvider(
-                model: cohereModel,
-                apiKey: configuration.getAPIKey(for: "cohere") ?? ProcessInfo.processInfo.environment["COHERE_API_KEY"],
-            )
-        case let .voyage(voyageModel):
-            VoyageEmbeddingProvider(
-                model: voyageModel,
-                apiKey: configuration.getAPIKey(for: "voyage") ?? ProcessInfo.processInfo.environment["VOYAGE_API_KEY"],
-            )
+        case .cohere:
+            UnsupportedEmbeddingProvider(name: "Cohere")
+        case .voyage:
+            UnsupportedEmbeddingProvider(name: "Voyage")
         case let .custom(modelId):
             throw TachikomaError.unsupportedOperation("Custom embedding model '\(modelId)' not implemented")
         }

@@ -532,11 +532,6 @@ struct AnthropicUsage: Codable {
         case outputTokens = "output_tokens"
     }
 
-    init(inputTokens: Int, outputTokens: Int) {
-        self.inputTokens = inputTokens
-        self.outputTokens = outputTokens
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.inputTokens = try container.decodeIfPresent(Int.self, forKey: .inputTokens) ?? 0

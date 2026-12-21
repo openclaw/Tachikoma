@@ -292,6 +292,16 @@ struct StopConditionsTests {
         ) == true)
     }
 
+    @Test
+    func `Repetition needs a strict majority of similar chunks inside the window`() async {
+        let condition = RepetitionStopCondition(windowSize: 12, threshold: 1)
+        for chunk in ["xyz", "abc", "bca"] {
+            #expect(await !condition.shouldStop(text: "", delta: chunk))
+        }
+        #expect(await condition.shouldStop(text: "", delta: "cab"))
+        #expect(await !condition.shouldStop(text: "", delta: "xyz"))
+    }
+
     // MARK: - Edge Cases
 
     @Test

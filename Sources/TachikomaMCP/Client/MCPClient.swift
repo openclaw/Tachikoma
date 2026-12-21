@@ -318,12 +318,8 @@ struct ClientInfo: Codable {
     let version: String
 }
 
-struct ClientCapabilities: Codable {
-    // Add capabilities as needed
-}
-
+struct ClientCapabilities: Codable {}
 struct EmptyParams: Codable {}
-struct InitializedParams: Codable { let clientInfo: ClientInfo }
 
 struct ToolsListResponse: Codable {
     let tools: [Tool]

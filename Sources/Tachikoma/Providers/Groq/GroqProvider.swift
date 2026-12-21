@@ -8,10 +8,7 @@ public final class GroqProvider: ModelProvider {
     public let apiKey: String?
     public let capabilities: ModelCapabilities
 
-    private let model: LanguageModel.Groq
-
     public init(model: LanguageModel.Groq, configuration: TachikomaConfiguration) throws {
-        self.model = model
         self.modelId = model.rawValue
         self.baseURL = configuration.getBaseURL(for: .groq) ?? "https://api.groq.com/openai/v1"
 

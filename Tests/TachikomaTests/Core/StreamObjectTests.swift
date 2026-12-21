@@ -9,33 +9,11 @@ struct StreamObjectTests {
         let email: String?
     }
 
-    struct TestResponse: Codable, Equatable {
-        let items: [String]
-        let count: Int
-        let metadata: TestMetadata?
-
-        struct TestMetadata: Codable, Equatable {
-            let timestamp: String
-            let version: String
-        }
-    }
-
     @Test
-    func `streamObject basic functionality`() {
-        // Since we can't easily mock the provider, we'll test the helper functions
-        // that streamObject uses internally
-
-        // Test attemptPartialParse function behavior
-        let json1 = "{\"name\":\"Alice\",\"age\":30" // Missing closing brace
-        let fixed1 = fixPartialJSON(json1)
-        // The function should add the missing closing brace
-        // Note: The function incorrectly adds a quote after numeric values
-        #expect(fixed1 == "{\"name\":\"Alice\",\"age\":30}\"")
-
-        let json2 = "{\"name\":\"Bob\",\"age\":" // Incomplete - missing value and closing brace
-        let fixed2 = fixPartialJSON(json2)
-        // The function adds a quote and closing brace
-        #expect(fixed2 == "{\"name\":\"Bob\",\"age\":}\"")
+    func `Partial object parsing completes a missing brace but never invents a required age`() {
+        let person = attemptPartialParse(TestPerson.self, from: #"{"name":"Alice","age":30"#)
+        #expect(person == TestPerson(name: "Alice", age: 30, email: nil))
+        #expect(attemptPartialParse(TestPerson.self, from: #"{"name":"Bob","age":"#) == nil)
     }
 
     @Test
@@ -205,7 +183,7 @@ struct StreamObjectTests {
     }
 
     @Test
-    func `finalObject throws when no complete object`() async throws {
+    func `finalObject throws when no complete object`() async {
         let testStream = AsyncThrowingStream<ObjectStreamDelta<TestPerson>, Error> { continuation in
             Task {
                 continuation.yield(ObjectStreamDelta(type: .start))
@@ -230,41 +208,4 @@ struct StreamObjectTests {
             _ = try await result.finalObject()
         }
     }
-}
-
-// MARK: - Test Helpers
-
-/// Helper function to fix partial JSON (exposed for testing)
-private func fixPartialJSON(_ json: String) -> String {
-    var fixed = json.trimmingCharacters(in: .whitespacesAndNewlines)
-
-    // Count brackets and braces
-    let openBraces = fixed.count { $0 == "{" }
-    let closeBraces = fixed.count { $0 == "}" }
-    let openBrackets = fixed.count { $0 == "[" }
-    let closeBrackets = fixed.count { $0 == "]" }
-
-    // Add missing closing characters
-    if openBrackets > closeBrackets {
-        fixed += String(repeating: "]", count: openBrackets - closeBrackets)
-    }
-    if openBraces > closeBraces {
-        fixed += String(repeating: "}", count: openBraces - closeBraces)
-    }
-
-    // Fix trailing comma
-    if fixed.hasSuffix(",") {
-        fixed.removeLast()
-    }
-
-    // Ensure quotes are balanced for the last property
-    if let lastQuoteIndex = fixed.lastIndex(of: "\"") {
-        let afterQuote = String(fixed[fixed.index(after: lastQuoteIndex)...])
-        if afterQuote.contains(":"), !afterQuote.contains("\"") {
-            // Likely missing closing quote for string value
-            fixed += "\""
-        }
-    }
-
-    return fixed
 }

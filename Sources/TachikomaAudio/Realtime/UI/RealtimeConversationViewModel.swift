@@ -30,7 +30,6 @@ public final class RealtimeConversationViewModel: ObservableObject {
 
     private var conversation: RealtimeConversation?
     private let apiKey: String?
-    private let configuration: RealtimeConversation.ConversationConfiguration
     private var cancellables = Set<AnyCancellable>()
     private var initializationTask: Task<Void, Never>?
 
@@ -51,9 +50,7 @@ public final class RealtimeConversationViewModel: ObservableObject {
         configuration: RealtimeConversation.ConversationConfiguration = .init(),
     ) {
         self.apiKey = apiKey
-        self.configuration = configuration
 
-        // Load settings from configuration
         self.enableVAD = configuration.enableVAD
         self.enableEchoCancellation = configuration.enableEchoCancellation
         self.enableNoiseSupression = configuration.enableNoiseSupression

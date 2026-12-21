@@ -59,7 +59,7 @@ for try await delta in response.stream {
 }
 ```
 
-The adapter sends tool definitions and preserves assistant tool calls and matching tool results across generation steps. Use a loaded model that supports tool calling. Message conversion uses the shared OpenAI-compatible format, including image URLs. See the [tool guide](tools.md) for multi-step generation and the [model catalog](models.md) for provider selection.
+The adapter sends tool definitions and preserves assistant tool calls and matching tool results across generation steps. Use a loaded model that supports tool calling. Message conversion uses the shared OpenAI-compatible format, including image URLs. See the [tool guide](tool-system-migration.md) for multi-step generation and the [model catalog](models.md) for provider selection.
 
 ## Operational limits
 
