@@ -11,7 +11,7 @@ download_dir=$(mktemp -d)
 trap 'rm -rf "$download_dir"' EXIT
 mkdir -p "$destination"
 
-swiftformat_version=0.64.6
+swiftformat_version=0.64.8
 swiftlint_version=0.65.1
 
 install_tool() {
@@ -28,7 +28,7 @@ install_tool() {
 
 install_tool swiftformat \
   "https://github.com/nicklockwood/SwiftFormat/releases/download/$swiftformat_version/swiftformat.zip" \
-  70e6b2057647fb1c54d620ebbb6649274de56534c57f91f67461a129ebaaba3e
+  0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b
 install_tool swiftlint \
   "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/portable_swiftlint.zip" \
   c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0

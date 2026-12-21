@@ -73,7 +73,6 @@ let package = Package(
             name: "TachikomaAgent",
             dependencies: [
                 "Tachikoma",  // For core types and utilities
-                .product(name: "Logging", package: "swift-log"),
             ],
             path: "Sources/TachikomaAgent",
             swiftSettings: tachikomaSwiftSettings),
@@ -107,7 +106,6 @@ let package = Package(
                 "Tachikoma",
                 "TachikomaAgent",
                 "TachikomaAudio",
-                .product(name: "Logging", package: "swift-log"),
             ],
             path: "Tests/TachikomaTests",
             resources: [
@@ -121,7 +119,6 @@ let package = Package(
             name: "TachikomaMCPTests",
             dependencies: [
                 "TachikomaMCP",
-                .product(name: "Logging", package: "swift-log"),
             ],
             path: "Tests/TachikomaMCPTests",
             swiftSettings: tachikomaSwiftSettings),
