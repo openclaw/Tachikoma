@@ -4,6 +4,8 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Reject invalid model selections and malformed config arguments before provider calls or credential writes. Show help without running a command and report the package version in all three CLIs.
+
 ## 0.7.1 - 2026-12-21
 
 **Highlights:** This security fix keeps sensitive prompts, streamed responses and tool arguments out of provider debug logs.

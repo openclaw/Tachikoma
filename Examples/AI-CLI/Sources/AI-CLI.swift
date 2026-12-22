@@ -15,7 +15,6 @@ struct CLIConfig {
     var stream: Bool = false
     var showThinking: Bool = false // Show the provider's reasoning summary
     var verbose: Bool = false // Show detailed debug output
-    var showHelp: Bool = false
     var showVersion: Bool = false
     var showConfig: Bool = false
     var query: String?
@@ -24,7 +23,10 @@ struct CLIConfig {
 @main
 struct AICLI {
     static func main() async {
-        // Parse command line arguments
+        if CommandLine.arguments.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) {
+            self.showHelp()
+            return
+        }
         guard let config = parseArguments() else {
             exit(1)
         }
@@ -32,11 +34,6 @@ struct AICLI {
         // Handle special commands
         if config.showVersion {
             self.showVersion()
-            return
-        }
-
-        if config.showHelp {
-            self.showHelp()
             return
         }
 
@@ -113,17 +110,17 @@ struct AICLI {
             let arg = args[i]
 
             switch arg {
-            case "--help", "-h":
-                config.showHelp = true
-                return config
             case "--version":
                 config.showVersion = true
-                return config
+                i += 1
             case "--config":
                 config.showConfig = true
-                return config
+                i += 1
             case "--model", "-m":
-                guard i + 1 < args.count else {
+                guard
+                    i + 1 < args.count, !args[i + 1].hasPrefix("-"),
+                    !args[i + 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else
+                {
                     print("❌ Error: --model requires a value")
                     return nil
                 }
@@ -152,7 +149,7 @@ struct AICLI {
                 config.verbose = true
                 i += 1
             default:
-                if arg.starts(with: "--") {
+                if arg.starts(with: "--") || arg.hasPrefix("-m=") {
                     print("❌ Error: Unknown option '\(arg)'")
                     print("Use --help for available options")
                     return nil
@@ -173,7 +170,7 @@ struct AICLI {
     // MARK: - Help and Information
 
     static func showVersion() {
-        print("AI CLI v1.0.0")
+        print("AI CLI v\(tachikomaVersion)")
         print("Powered by Tachikoma - Universal AI Integration Library")
         print("Supports: OpenAI, Anthropic, Google, Mistral, Groq, Grok, Ollama")
     }

@@ -6,30 +6,75 @@ struct TKConfigCLI {
     static func main() async {
         var args = Array(CommandLine.arguments.dropFirst())
 
-        // Top-level command namespace so we can add more in the future.
-        if let first = args.first, first == "config" {
+        if args.first == "config" {
             args.removeFirst()
         }
-
-        guard let cmd = args.first else {
+        if args.isEmpty || args.contains("--help") || args.contains("-h") {
             self.printUsage()
-            exit(0)
+            return
+        }
+        if args == ["--version"] {
+            print("tachikoma \(tachikomaVersion)")
+            return
         }
 
-        switch cmd {
+        let command = args.removeFirst()
+        let options = self.parseOptions(args, command: command)
+        let values = options.values
+        switch command {
         case "add":
-            await self.handleAdd(Array(args.dropFirst()))
+            guard values.count == 2 else { self.fail("Expected a provider and a nonblank secret.") }
+            await self.handleAdd(provider: values[0], secret: values[1], timeout: options.timeout)
         case "login":
-            await self.handleLogin(Array(args.dropFirst()))
+            guard values.count == 1 else { self.fail("Expected a provider.") }
+            await self.handleLogin(provider: values[0], timeout: options.timeout, noBrowser: options.noBrowser)
         case "status", "show":
-            await self.handleStatus(Array(args.dropFirst()))
+            guard values.isEmpty else { self.fail("Unexpected argument. Status checks all providers.") }
+            await self.handleStatus(timeout: options.timeout)
         case "init":
+            guard values.isEmpty else { self.fail("Unexpected argument for init.") }
             self.handleInit()
         default:
-            print("Unknown command \(cmd)")
-            self.printUsage()
-            exit(1)
+            self.fail("Unknown command.")
         }
+    }
+
+    private static func fail(_ message: String) -> Never {
+        print("Error: \(message) Run 'tachikoma config --help' for usage.")
+        exit(1)
+    }
+
+    private struct Options {
+        var values: [String] = []
+        var timeout: Double = 30
+        var noBrowser = false
+    }
+
+    private static func parseOptions(_ arguments: [String], command: String) -> Options {
+        var options = Options()
+        var args = arguments.makeIterator()
+        var hasTimeout = false
+        while let arg = args.next() {
+            switch arg {
+            case "--timeout" where command != "init":
+                guard
+                    !hasTimeout, let value = args.next(), let seconds = Double(value),
+                    seconds.isFinite, seconds > 0, seconds < Double(Int.max) else
+                {
+                    self.fail("--timeout requires one finite, positive number of seconds.")
+                }
+                options.timeout = seconds
+                hasTimeout = true
+            case "--no-browser" where command == "login":
+                options.noBrowser = true
+            default:
+                guard !arg.hasPrefix("--"), !arg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    self.fail("Unexpected option or blank argument.")
+                }
+                options.values.append(arg)
+            }
+        }
+        return options
     }
 
     private static func printUsage() {
@@ -40,28 +85,12 @@ struct TKConfigCLI {
           config status [--timeout <sec>]   # alias: show
           config init                       # prints guidance, does not write by default
 
-        Providers: openai | anthropic | grok | xai | gemini
+        Providers: openai | anthropic | grok | xai | gemini | openrouter
+        Options: --help, -h, --version
         """)
     }
 
-    private static func parseTimeout(_ args: inout [String], default value: Double = 30) -> Double {
-        if let idx = args.firstIndex(of: "--timeout"), idx + 1 < args.count, let t = Double(args[idx + 1]) {
-            args.removeSubrange(idx...(idx + 1))
-            return t
-        }
-        return value
-    }
-
-    private static func handleAdd(_ raw: [String]) async {
-        var mutable = raw
-        guard mutable.count >= 2 else {
-            print("Usage: tk-config add <provider> <secret> [--timeout <sec>]")
-            exit(1)
-        }
-        let provider = mutable.removeFirst()
-        let secret = mutable.removeFirst()
-        let timeout = self.parseTimeout(&mutable)
-
+    private static func handleAdd(provider: String, secret: String, timeout: Double) async {
         guard let pid = TKProviderId.normalize(provider) else {
             print("Unsupported provider. Use openai|anthropic|grok|xai|gemini")
             exit(1)
@@ -82,15 +111,7 @@ struct TKConfigCLI {
         }
     }
 
-    private static func handleLogin(_ raw: [String]) async {
-        var mutable = raw
-        guard let provider = mutable.first else {
-            print("Usage: tk-config login <provider> [--timeout <sec>] [--no-browser]")
-            exit(1)
-        }
-        mutable.removeFirst()
-        let timeout = self.parseTimeout(&mutable)
-        let noBrowser = mutable.contains("--no-browser")
+    private static func handleLogin(provider: String, timeout: Double, noBrowser: Bool) async {
         guard let pid = TKProviderId.normalize(provider), pid.supportsOAuth else {
             print("OAuth supported providers: openai, anthropic")
             exit(1)
@@ -112,9 +133,7 @@ struct TKConfigCLI {
         print(lines.joined(separator: "\n"))
     }
 
-    private static func handleStatus(_ raw: [String]) async {
-        var mutable = raw
-        let timeout = self.parseTimeout(&mutable)
+    private static func handleStatus(timeout: Double) async {
         print("Providers:")
         for pid in [TKProviderId.openai, .anthropic, .grok, .gemini, .openrouter] {
             let status = await TKConfigCLI.status(for: pid, timeout: timeout)

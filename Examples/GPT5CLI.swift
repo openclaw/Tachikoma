@@ -6,43 +6,50 @@ import Tachikoma
 @main
 struct GPT5CLI {
     static func main() async {
-        // Parse command line arguments
-        let args = CommandLine.arguments
-        var apiMode = OpenAIAPIMode.responses // Default to Responses API for GPT-5
-        var modelName = "gpt-5" // Default model
-        var queryArgs: [String] = []
+        var args = CommandLine.arguments.dropFirst()
+        if args.contains("--help") || args.contains("-h") {
+            self.usage()
+            return
+        }
+        if args.elementsEqual(["--version"]) {
+            print("gpt5cli \(tachikomaVersion)")
+            return
+        }
 
-        var i = 1
-        while i < args.count {
-            if args[i] == "--api", i + 1 < args.count {
-                if let mode = OpenAIAPIMode(rawValue: args[i + 1]) {
-                    apiMode = mode
-                    i += 2
-                } else {
-                    print("Error: Invalid API mode. Use 'chat' or 'responses'")
+        var apiMode = OpenAIAPIMode.responses
+        var modelName = "gpt-5"
+        var openAIModel = LanguageModel.OpenAI.gpt5
+        var queryArgs: [String] = []
+        while let arg = args.popFirst() {
+            switch arg {
+            case "--api":
+                guard let value = args.popFirst(), let mode = OpenAIAPIMode(rawValue: value) else {
+                    print("Error: --api requires 'chat' or 'responses'.")
                     exit(1)
                 }
-            } else if args[i] == "--model", i + 1 < args.count {
-                modelName = args[i + 1]
-                i += 2
-            } else if args[i].starts(with: "--") {
-                print("Unknown option: \(args[i])")
-                print("Usage: \(args[0]) [--api chat|responses] [--model gpt-5|gpt-5-mini|gpt-5-nano] <query>")
-                exit(1)
-            } else {
-                queryArgs.append(args[i])
-                i += 1
+                apiMode = mode
+            case "--model":
+                guard let value = args.popFirst(), let model = self.model(named: value) else {
+                    print("Error: --model requires gpt-5, gpt-5-mini or gpt-5-nano.")
+                    exit(1)
+                }
+                openAIModel = model
+                modelName = value
+            default:
+                guard !arg.hasPrefix("--") else {
+                    print("Unknown option: \(arg)")
+                    self.usage()
+                    exit(1)
+                }
+                queryArgs.append(arg)
             }
         }
 
-        guard !queryArgs.isEmpty else {
-            print("Usage: \(args[0]) [--api chat|responses] [--model gpt-5|gpt-5-mini|gpt-5-nano] <query>")
-            print("Example: \(args[0]) --api chat \"What is the capital of France?\"")
-            print("Example: \(args[0]) --api responses --model gpt-5-mini \"Explain quantum computing\"")
+        let query = queryArgs.joined(separator: " ")
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            self.usage()
             exit(1)
         }
-
-        let query = queryArgs.joined(separator: " ")
 
         // Check for API key
         guard ProcessInfo.processInfo.environment["OPENAI_API_KEY"]?.isEmpty == false else {
@@ -61,20 +68,6 @@ struct GPT5CLI {
             print("🚀 Sending query...")
             print("📝 Query: \(query)")
             print("---")
-
-            // Determine the model
-            let openAIModel: LanguageModel.OpenAI
-            switch modelName.lowercased() {
-            case "gpt-5", "gpt5":
-                openAIModel = .gpt5
-            case "gpt-5-mini", "gpt5-mini":
-                openAIModel = .gpt5Mini
-            case "gpt-5-nano", "gpt5-nano":
-                openAIModel = .gpt5Nano
-            default:
-                print("Warning: Unknown model '\(modelName)', using gpt-5")
-                openAIModel = .gpt5
-            }
 
             // Generate response based on API mode
             let config = TachikomaConfiguration.current
@@ -123,5 +116,21 @@ struct GPT5CLI {
             print("\n❌ Error: \(error)")
             exit(1)
         }
+    }
+
+    private static func model(named value: String) -> LanguageModel.OpenAI? {
+        switch value.lowercased() {
+        case "gpt-5", "gpt5": .gpt5
+        case "gpt-5-mini", "gpt5-mini": .gpt5Mini
+        case "gpt-5-nano", "gpt5-nano": .gpt5Nano
+        default: nil
+        }
+    }
+
+    private static func usage() {
+        print("Usage: gpt5cli [--api chat|responses] [--model gpt-5|gpt-5-mini|gpt-5-nano] <query>")
+        print("       gpt5cli --help | --version")
+        print("Example: gpt5cli --api chat \"What is the capital of France?\"")
+        print("Example: gpt5cli --api responses --model gpt-5-mini \"Explain quantum computing\"")
     }
 }
