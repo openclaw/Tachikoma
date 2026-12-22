@@ -4,6 +4,12 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-22
+
+**Highlights:** In 0.7.1, `tachikoma config add openai --help` stored `--help` as the credential and overwrote your working key. In 0.7.2, help exits before validation or any profile write.
+
+If you saw a “Stored” message instead of help or OpenAI authentication started failing, run `grep -Fxq 'OPENAI_API_KEY=--help' ~/.tachikoma/credentials && echo 'Key overwritten'` to check the default profile without printing a key. If it reports `Key overwritten`, upgrade and restore just the `OPENAI_API_KEY` entry from a secure backup or your password manager. If you no longer have the key, create a replacement. Upgrading alone cannot recover the old value.
+
 - Reject invalid model selections and malformed config arguments before provider calls or credential writes. Show help without running a command and report the package version in all three CLIs.
 
 ## 0.7.1 - 2026-12-21
