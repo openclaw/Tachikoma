@@ -4,6 +4,8 @@ All notable changes to the Tachikoma project will be documented in this file.
 
 ## Unreleased
 
+- Wait seven days before Dependabot proposes routine Swift and GitHub Actions updates.
+
 ## 0.7.2 - 2026-12-22
 
 **Highlights:** In 0.7.1, `tachikoma config add openai --help` stored `--help` as the credential and overwrote your working key. In 0.7.2, help exits before validation or any profile write.
